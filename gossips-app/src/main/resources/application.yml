@@ -8,8 +8,18 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/gossips}
     username: ${DB_USER:gossips}
     password: ${DB_PASSWORD:gossips}
+    hikari:
+      # Схема app по умолчанию: jOOQ рендерит запросы без схемы, разрешаются
+      # через search_path (public — запасной, для служебных обращений).
+      connection-init-sql: SET search_path TO app, public
   flyway:
     enabled: true
+    # Схема app: история миграций, проверка "non-empty schema" и search_path
+    # наката (неуточнённые CREATE TABLE из скриптов лягут в app).
+    # Список schemas намеренно не задаём: иначе public тоже попадёт под
+    # управление Flyway и проверка упадёт на старой разметке public.
+    # Схему Flyway создаёт сам при старте.
+    default-schema: app
 
 gossips:
   pagination:

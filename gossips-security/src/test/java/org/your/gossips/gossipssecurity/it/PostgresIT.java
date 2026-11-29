@@ -29,7 +29,11 @@ public abstract class PostgresIT {
     }
 
     private static PostgreSQLContainer<?> startPostgres() {
-        PostgreSQLContainer<?> container = new PostgreSQLContainer<>("postgres:17-alpine");
+        PostgreSQLContainer<?> container = new PostgreSQLContainer<>("postgres:17-alpine")
+                // Схема security: Liquibase её не создаёт, проливать changelog в неё
+                // можно только после ручного создания (как init-скрипт БД в compose).
+                // В app-модуле Flyway создаёт схему сам — там init-скрипт не нужен.
+                .withInitScript("init-schema.sql");
         container.start();
         return container;
     }

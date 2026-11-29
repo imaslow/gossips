@@ -3,7 +3,6 @@ package org.your.gossips.gossipssecurity.adapter.out.persistence;
 import org.your.gossips.gossipssecurity.adapter.out.model.StoredUser;
 
 import java.util.Optional;
-import java.util.UUID;
 
 /**
  * Порт для доступа к хранилищу пользователей.
@@ -14,10 +13,10 @@ public interface UserPersistence {
     /**
      * Ищет пользователя по идентификатору.
      *
-     * @param id идентификатор пользователя
+     * @param id сиквенс-идентификатор пользователя
      * @return пользователь или {@link Optional#empty()}, если не найден
      */
-    Optional<StoredUser> findById(UUID id);
+    Optional<StoredUser> findById(Long id);
 
     /**
      * Ищет пользователя по логину.

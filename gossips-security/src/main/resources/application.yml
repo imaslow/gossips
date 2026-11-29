@@ -8,8 +8,17 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/gossips}
     username: ${DB_USER:gossips}
     password: ${DB_PASSWORD:gossips}
+    hikari:
+      # Схема security по умолчанию: jOOQ рендерит запросы без схемы,
+      # разрешаются через search_path.
+      connection-init-sql: SET search_path TO security, public
   liquibase:
     change-log: classpath:db/changelog/db.changelog-master.xml
+    # Схема security (создаётся init-скриптом БД): дефолтная для объектов
+    # и отдельная для DATABASECHANGELOG/DATABASECHANGELOGLOCK — история
+    # миграций не смешивается с public.
+    default-schema: security
+    liquibase-schema: security
 
 gossips:
   security:

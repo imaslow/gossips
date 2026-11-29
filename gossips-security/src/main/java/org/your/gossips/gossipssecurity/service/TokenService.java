@@ -2,8 +2,6 @@ package org.your.gossips.gossipssecurity.service;
 
 import org.your.gossips.common.dto.AuthResponse;
 
-import java.util.UUID;
-
 /**
  * Выпуск, ротация и отзыв пар токенов.
  * Access — короткоживущий JWT (stateless), refresh — долгоживущая случайная строка
@@ -14,7 +12,7 @@ public interface TokenService {
     /**
      * Выпускает новую пару токенов для пользователя (register/login).
      */
-    AuthResponse issueTokens(UUID userId, String username);
+    AuthResponse issueTokens(Long userId, String username);
 
     /**
      * Обмен refresh-токена на новую пару (ротация: старый отзывается).

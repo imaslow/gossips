@@ -18,7 +18,6 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.util.HexFormat;
-import java.util.UUID;
 
 @Slf4j
 @Service
@@ -33,7 +32,7 @@ public class TokenServiceImpl implements TokenService {
     private final UserPersistence userPersistence;
 
     @Override
-    public AuthResponse issueTokens(UUID userId, String username) {
+    public AuthResponse issueTokens(Long userId, String username) {
         log.debug("Выпуск пары токенов: userId={}", userId);
         return buildResponse(userId, username, generateRefreshToken());
     }
@@ -56,7 +55,7 @@ public class TokenServiceImpl implements TokenService {
     }
 
     /** Пара «свежий refresh в базу (хеш) + подписанный access в ответ». */
-    private AuthResponse buildResponse(UUID userId, String username, String rawRefreshToken) {
+    private AuthResponse buildResponse(Long userId, String username, String rawRefreshToken) {
         refreshTokenPersistence.insert(new StoredRefreshToken(
                 null,
                 userId,

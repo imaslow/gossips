@@ -2,7 +2,7 @@
 -- В БД хранится только SHA-256 хеш токена — утечка БД не равна утечке токенов.
 CREATE TABLE "refresh_tokens" (
     "id"         UUID                     PRIMARY KEY,
-    "user_id"    UUID                     NOT NULL REFERENCES "users" ("id") ON DELETE CASCADE,
+    "user_id"    BIGINT                   NOT NULL REFERENCES "users" ("id") ON DELETE CASCADE,
     "token_hash" VARCHAR(64)              NOT NULL,
     "created_at" TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
     "expires_at" TIMESTAMP WITH TIME ZONE NOT NULL,

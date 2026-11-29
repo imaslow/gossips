@@ -9,7 +9,7 @@ import java.util.UUID;
  */
 public record StoredRefreshToken(
         UUID id,
-        UUID userId,
+        Long userId,
         String tokenHash,
         OffsetDateTime createdAt,
         OffsetDateTime expiresAt,

@@ -8,7 +8,6 @@ import org.your.gossips.gossipssecurity.adapter.out.persistence.UserPersistence;
 import org.your.gossips.gossipssecurity.jooq.tables.records.UsersRecord;
 
 import java.util.Optional;
-import java.util.UUID;
 
 import static org.your.gossips.gossipssecurity.jooq.tables.Users.USERS;
 
@@ -19,7 +18,7 @@ public class UserRepository implements UserPersistence {
     private final DSLContext dsl;
 
     @Override
-    public Optional<StoredUser> findById(UUID id) {
+    public Optional<StoredUser> findById(Long id) {
         return dsl.selectFrom(USERS)
                 .where(USERS.ID.eq(id))
                 .fetchOptionalInto(StoredUser.class);
@@ -35,7 +34,8 @@ public class UserRepository implements UserPersistence {
     @Override
     public StoredUser insert(StoredUser user) {
         UsersRecord record = dsl.newRecord(USERS, user);
-        record.setId(UUID.randomUUID());
+        // id назначает сиквенс БД — исключаем колонку из INSERT, чтобы не тащить туда null
+        record.changed(USERS.ID, false);
         return dsl.insertInto(USERS)
                 .set(record)
                 .returning()
