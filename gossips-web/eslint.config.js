@@ -20,4 +20,21 @@ export default defineConfig([
       globals: globals.browser,
     },
   },
+  {
+    // shadcn/ui: генеративные компоненты в knowingly-стиле экспортируют
+    // хелперы/варианты рядом с компонентами — это их каноничная форма.
+    files: ['src/components/ui/**/*.{ts,tsx}'],
+    rules: {
+      'react-refresh/only-export-components': 'off',
+      'react-hooks/purity': 'off',
+    },
+  },
+  {
+    // Контекст+провайдер+хук идиоматично живут в одном файле
+    // (рекомендация React — разделение бьёт fast refresh, не код).
+    files: ['src/hooks/**/*.tsx'],
+    rules: {
+      'react-refresh/only-export-components': 'off',
+    },
+  },
 ])
