@@ -4,6 +4,7 @@ import org.your.gossips.common.dto.Conversation;
 import org.your.gossips.common.dto.ConversationCreateRequest;
 import org.your.gossips.common.dto.ConversationGroupCreateRequest;
 import org.your.gossips.common.dto.ConversationMember;
+import org.your.gossips.common.dto.ConversationRoleUpdateRequest;
 import org.your.gossips.common.dto.Message;
 import org.your.gossips.common.dto.MessageRequest;
 import org.your.gossips.common.dto.MessagesPage;
@@ -30,6 +31,16 @@ public interface ConversationService {
      * Отправляет сообщение. Автор — всегда владелец токена: клиентский username в запросе игнорируется.
      */
     Message sendMessage(String username, UUID conversationId, MessageRequest request);
+
+    /** Добавляет участника в групповую беседу. Может любой текущий участник. */
+    void addMember(String username, UUID conversationId, String targetUsername);
+
+    /** Исключает участника: админ — любого, остальные — только себя. */
+    void removeMember(String username, UUID conversationId, String targetUsername);
+
+    /** Меняет роль участника (admin/member). Только админ. */
+    void changeRole(String username, UUID conversationId, String targetUsername,
+                    ConversationRoleUpdateRequest request);
 
     void markRead(String username, UUID conversationId);
 

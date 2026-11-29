@@ -9,6 +9,8 @@ import java.util.UUID;
  *
  * @param readAt    время прочтения собеседником; {@code null} — ещё не прочитано
  * @param encrypted {@code true} — content это E2E-ciphertext (base64), сервер не видит plaintext
+ * @param system    {@code true} — сервисное сообщение события группы (создание/состав/роли),
+ *                  content читаемый текст, пишется только сервером
  */
 public record StoredMessage(
         UUID id,
@@ -17,5 +19,6 @@ public record StoredMessage(
         OffsetDateTime createdAt,
         UUID conversationId,
         OffsetDateTime readAt,
-        boolean encrypted) {
+        boolean encrypted,
+        boolean system) {
 }

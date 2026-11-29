@@ -63,6 +63,7 @@ public class WebSocketSessionRegistry {
         }
     }
 
+    /** Сериализация конверта; IOException здесь — баг кода, а не штатная ситуация. */
     private String toJson(Object payload) {
         try {
             return objectMapper.writeValueAsString(payload);

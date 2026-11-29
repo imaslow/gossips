@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.ResourceAccessException;
+import org.your.gossips.common.ApiHeaders;
 import org.your.gossips.common.ApiPaths;
 import org.your.gossips.common.dto.Contact;
 import org.your.gossips.common.dto.ContactAddRequest;
@@ -11,6 +12,7 @@ import org.your.gossips.common.dto.Conversation;
 import org.your.gossips.common.dto.ConversationCreateRequest;
 import org.your.gossips.common.dto.ConversationGroupCreateRequest;
 import org.your.gossips.common.dto.ConversationMember;
+import org.your.gossips.common.dto.ConversationRoleUpdateRequest;
 import org.your.gossips.common.dto.Message;
 import org.your.gossips.common.dto.MessageRequest;
 import org.your.gossips.common.dto.MessagesPage;
@@ -36,7 +38,7 @@ public class AppServiceClient {
     public Profile getProfile(String username) {
         return execute(() -> appRestClient.get()
                 .uri(ApiPaths.Profiles.ME)
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
                 .retrieve()
                 .body(Profile.class));
     }
@@ -44,7 +46,7 @@ public class AppServiceClient {
     public Profile updateProfile(String username, ProfileUpdateRequest request) {
         return execute(() -> appRestClient.put()
                 .uri(ApiPaths.Profiles.ME)
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
                 .body(request)
                 .retrieve()
                 .body(Profile.class));
@@ -53,7 +55,7 @@ public class AppServiceClient {
     public Conversation createConversation(String username, ConversationCreateRequest request) {
         return execute(() -> appRestClient.post()
                 .uri(ApiPaths.Conversations.BASE)
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
                 .body(request)
                 .retrieve()
                 .body(Conversation.class));
@@ -62,7 +64,7 @@ public class AppServiceClient {
     public Conversation createGroupConversation(String username, ConversationGroupCreateRequest request) {
         return execute(() -> appRestClient.post()
                 .uri(ApiPaths.Conversations.GROUP)
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
                 .body(request)
                 .retrieve()
                 .body(Conversation.class));
@@ -72,7 +74,7 @@ public class AppServiceClient {
         return execute(() -> {
             Conversation[] conversations = appRestClient.get()
                     .uri(ApiPaths.Conversations.BASE)
-                    .header("X-Username", username)
+                    .header(ApiHeaders.X_USERNAME, username)
                     .retrieve()
                     .body(Conversation[].class);
             return conversations == null ? List.of() : Arrays.asList(conversations);
@@ -83,7 +85,7 @@ public class AppServiceClient {
         return execute(() -> {
             ConversationMember[] members = appRestClient.get()
                     .uri(ApiPaths.Conversations.MEMBERS, conversationId)
-                    .header("X-Username", username)
+                    .header(ApiHeaders.X_USERNAME, username)
                     .retrieve()
                     .body(ConversationMember[].class);
             return members == null ? List.of() : Arrays.asList(members);
@@ -102,7 +104,7 @@ public class AppServiceClient {
                     }
                     return builder.build(conversationId);
                 })
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
                 .retrieve()
                 .body(MessagesPage.class));
     }
@@ -110,7 +112,7 @@ public class AppServiceClient {
     public Message sendConversationMessage(String username, UUID conversationId, MessageRequest messageRequest) {
         return execute(() -> appRestClient.post()
                 .uri(ApiPaths.Conversations.MESSAGES, conversationId)
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
                 .body(messageRequest)
                 .retrieve()
                 .body(Message.class));
@@ -120,7 +122,7 @@ public class AppServiceClient {
         return execute(() -> {
             Contact[] contacts = appRestClient.get()
                     .uri(ApiPaths.Contacts.BASE)
-                    .header("X-Username", username)
+                    .header(ApiHeaders.X_USERNAME, username)
                     .retrieve()
                     .body(Contact[].class);
             return contacts == null ? List.of() : Arrays.asList(contacts);
@@ -130,7 +132,7 @@ public class AppServiceClient {
     public Contact addContact(String username, ContactAddRequest request) {
         return execute(() -> appRestClient.post()
                 .uri(ApiPaths.Contacts.BASE)
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
                 .body(request)
                 .retrieve()
                 .body(Contact.class));
@@ -139,7 +141,7 @@ public class AppServiceClient {
     public void removeContact(String username, String contactUsername) {
         execute(() -> appRestClient.delete()
                 .uri(ApiPaths.Contacts.BY_USERNAME, contactUsername)
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
                 .retrieve()
                 .toBodilessEntity());
     }
@@ -147,7 +149,33 @@ public class AppServiceClient {
     public void markConversationRead(String username, UUID conversationId) {
         execute(() -> appRestClient.post()
                 .uri(ApiPaths.Conversations.READ, conversationId)
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
+                .retrieve()
+                .toBodilessEntity());
+    }
+
+    public void addConversationMember(String username, UUID conversationId, String targetUsername) {
+        execute(() -> appRestClient.post()
+                .uri(ApiPaths.Conversations.MEMBER, conversationId, targetUsername)
+                .header(ApiHeaders.X_USERNAME, username)
+                .retrieve()
+                .toBodilessEntity());
+    }
+
+    public void removeConversationMember(String username, UUID conversationId, String targetUsername) {
+        execute(() -> appRestClient.delete()
+                .uri(ApiPaths.Conversations.MEMBER, conversationId, targetUsername)
+                .header(ApiHeaders.X_USERNAME, username)
+                .retrieve()
+                .toBodilessEntity());
+    }
+
+    public void updateConversationMemberRole(String username, UUID conversationId, String targetUsername,
+                                             ConversationRoleUpdateRequest request) {
+        execute(() -> appRestClient.put()
+                .uri(ApiPaths.Conversations.MEMBER_ROLE, conversationId, targetUsername)
+                .header(ApiHeaders.X_USERNAME, username)
+                .body(request)
                 .retrieve()
                 .toBodilessEntity());
     }
@@ -155,7 +183,7 @@ public class AppServiceClient {
     public void signalTyping(String username, UUID conversationId) {
         execute(() -> appRestClient.post()
                 .uri(ApiPaths.Conversations.TYPING, conversationId)
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
                 .retrieve()
                 .toBodilessEntity());
     }
@@ -163,7 +191,7 @@ public class AppServiceClient {
     public PublicKeyInfo publishKey(String username, PublicKeyUpsertRequest request) {
         return execute(() -> appRestClient.put()
                 .uri(ApiPaths.Keys.ME)
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
                 .body(request)
                 .retrieve()
                 .body(PublicKeyInfo.class));
@@ -172,7 +200,7 @@ public class AppServiceClient {
     public PublicKeyInfo getOwnKey(String username) {
         return execute(() -> appRestClient.get()
                 .uri(ApiPaths.Keys.ME)
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
                 .retrieve()
                 .body(PublicKeyInfo.class));
     }
@@ -180,7 +208,7 @@ public class AppServiceClient {
     public PublicKeyInfo getUserKey(String username, String keyOwner) {
         return execute(() -> appRestClient.get()
                 .uri(ApiPaths.Keys.USER, keyOwner)
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
                 .retrieve()
                 .body(PublicKeyInfo.class));
     }
@@ -188,7 +216,7 @@ public class AppServiceClient {
     public VerificationInfo verifyKey(String username, String keyOwner, KeyVerifyRequest request) {
         return execute(() -> appRestClient.put()
                 .uri(ApiPaths.Keys.VERIFY, keyOwner)
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
                 .body(request)
                 .retrieve()
                 .body(VerificationInfo.class));
@@ -197,11 +225,15 @@ public class AppServiceClient {
     public void unverifyKey(String username, String keyOwner) {
         execute(() -> appRestClient.delete()
                 .uri(ApiPaths.Keys.VERIFY, keyOwner)
-                .header("X-Username", username)
+                .header(ApiHeaders.X_USERNAME, username)
                 .retrieve()
                 .toBodilessEntity());
     }
 
+    /**
+     * Обёртка вызова к app: сбой соединения (сервис лежит) — 503 SERVICE_UNAVAILABLE,
+     * HTTP-ошибки downstream пробрасываются как есть.
+     */
     private <T> T execute(Supplier<T> call) {
         try {
             return call.get();

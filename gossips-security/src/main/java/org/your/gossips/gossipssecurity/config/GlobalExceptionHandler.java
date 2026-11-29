@@ -7,6 +7,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.your.gossips.common.exception.ErrorCode;
+import org.your.gossips.common.exception.ErrorMessages;
 import org.your.gossips.common.exception.ErrorResponse;
 import org.your.gossips.gossipssecurity.common.exception.InvalidRefreshTokenException;
 import org.your.gossips.gossipssecurity.common.exception.UserAlreadyExistsException;
@@ -37,8 +38,8 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleValidation(MethodArgumentNotValidException ex) {
         String detail = ex.getBindingResult().getFieldErrors().stream()
                 .findFirst()
-                .map(error -> error.getField() + ": " + error.getDefaultMessage())
-                .orElse("Invalid request");
+                .map(error -> error.getField() + ErrorMessages.FIELD_SEPARATOR + error.getDefaultMessage())
+                .orElse(ErrorMessages.INVALID_REQUEST);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ErrorResponse.of(ErrorCode.VALIDATION_FAILED, detail));
     }

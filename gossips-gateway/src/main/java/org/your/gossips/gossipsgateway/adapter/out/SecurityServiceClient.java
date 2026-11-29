@@ -50,6 +50,7 @@ public class SecurityServiceClient {
                 .toBodilessEntity());
     }
 
+    /** Обёртка вызова к security: сбой соединения — 503, HTTP-ошибки downstream пробрасываются. */
     private <T> T execute(Supplier<T> call) {
         try {
             return call.get();

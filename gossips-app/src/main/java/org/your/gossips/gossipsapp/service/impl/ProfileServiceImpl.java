@@ -1,6 +1,7 @@
 package org.your.gossips.gossipsapp.service.impl;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.your.gossips.common.dto.Profile;
 import org.your.gossips.common.dto.ProfileUpdateRequest;
@@ -9,6 +10,7 @@ import org.your.gossips.gossipsapp.adapter.out.persistence.ProfilePersistence;
 import org.your.gossips.gossipsapp.mapper.ProfileMapper;
 import org.your.gossips.gossipsapp.service.ProfileService;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ProfileServiceImpl implements ProfileService {
@@ -31,6 +33,7 @@ public class ProfileServiceImpl implements ProfileService {
                 request.getBio(),
                 null,
                 null));
+        log.debug("Профиль обновлён: '{}'", username);
         return profileMapper.toDto(stored);
     }
 }

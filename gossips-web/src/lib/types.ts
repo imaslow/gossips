@@ -48,6 +48,10 @@ export interface ConversationGroupCreateRequest {
 export interface ConversationMember {
   username: string;
   displayName: string;
+  /** Роль в группе: "admin" управляет составом и ролями, "member" — обычный участник. */
+  role?: "admin" | "member";
+  /** Момент вступления — граница доступной истории E2E-группы. */
+  joinedAt?: string;
 }
 
 export interface Message {
@@ -57,6 +61,8 @@ export interface Message {
   timestamp: string;
   read: boolean;
   encrypted: boolean;
+  /** Серверное сообщение события группы (создание/состав/роли) — текст показываем как есть. */
+  system?: boolean;
 }
 
 export interface MessageRequest {

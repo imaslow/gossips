@@ -34,7 +34,18 @@ export interface MessagesReadEvent {
   username: string;
 }
 
-export type RealtimeEvent = NewMessageEvent | ConversationUpdatedEvent | TypingEvent | MessagesReadEvent;
+/** Состав или роли группы изменились — клиент перечитывает участников активного чата. */
+export interface MembersChangedEvent {
+  type: "MEMBERS_CHANGED";
+  conversationId: string;
+}
+
+export type RealtimeEvent =
+  | NewMessageEvent
+  | ConversationUpdatedEvent
+  | TypingEvent
+  | MessagesReadEvent
+  | MembersChangedEvent;
 
 export interface RealtimeCallbacks {
   onEvent: (event: RealtimeEvent) => void;
@@ -93,7 +104,8 @@ export function connectRealtime(callbacks: RealtimeCallbacks): () => void {
           parsed.type === "NEW_MESSAGE" ||
           parsed.type === "CONVERSATION_UPDATED" ||
           parsed.type === "TYPING" ||
-          parsed.type === "MESSAGES_READ"
+          parsed.type === "MESSAGES_READ" ||
+          parsed.type === "MEMBERS_CHANGED"
         ) {
           callbacks.onEvent(parsed);
         }

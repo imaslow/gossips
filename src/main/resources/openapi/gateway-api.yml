@@ -193,6 +193,130 @@ paths:
         '503':
           description: App service unavailable
 
+  /api/conversations/{conversationId}/members/{username}:
+    post:
+      tags:
+        - GatewayAuth
+      summary: Add a member to a group
+      description: Adds a user to the group. Any group member can add.
+      operationId: gatewayAddConversationMember
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 64
+      responses:
+        '204':
+          description: Member added
+        '400':
+          description: Not a group or user is already a member
+        '401':
+          description: Invalid or missing token
+        '403':
+          description: Not a conversation member
+        '503':
+          description: App service unavailable
+
+    delete:
+      tags:
+        - GatewayAuth
+      summary: Remove a member from a group (or leave)
+      description: Admins can remove members; any member can remove themselves (leave). The only admin cannot leave or be removed without transferring rights.
+      operationId: gatewayRemoveConversationMember
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 64
+      responses:
+        '204':
+          description: Member removed
+        '401':
+          description: Invalid or missing token
+        '403':
+          description: Not a conversation member or not an admin
+        '409':
+          description: The only admin cannot leave or be removed
+        '503':
+          description: App service unavailable
+
+  /api/conversations/{conversationId}/members/{username}/role:
+    put:
+      tags:
+        - GatewayAuth
+      summary: Change a member's role
+      description: Grants or revokes admin rights. Admins only. The only admin cannot step down without transferring rights.
+      operationId: gatewayUpdateConversationMemberRole
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationRoleUpdateRequest'
+      responses:
+        '204':
+          description: Role updated
+        '400':
+          description: Not a group, invalid role or user is not a member
+        '401':
+          description: Invalid or missing token
+        '403':
+          description: Not a conversation member or not an admin
+        '409':
+          description: The only admin cannot step down
+        '503':
+          description: App service unavailable
+
   /api/conversations/{conversationId}/messages:
     get:
       tags:
@@ -768,6 +892,10 @@ components:
           type: boolean
           description: True if content is E2E ciphertext (base64) — server never sees plaintext
           example: true
+        system:
+          type: boolean
+          description: True if this is a server-written service message (group events like creation, joins, roles) — content is readable text, never encrypted. Clients never send this flag.
+          example: false
 
     PublicKeyInfo:
       type: object
@@ -1007,6 +1135,27 @@ components:
           type: string
           description: Member's display name (falls back to username if no profile)
           example: Alex
+        role:
+          type: string
+          enum: [admin, member]
+          description: Member role (groups only; admins manage membership and roles)
+          example: admin
+        joinedAt:
+          type: string
+          format: date-time
+          description: When the user joined the conversation; clients use it as the boundary of readable E2E group history
+          example: 2024-01-15T10:30:00
+
+    ConversationRoleUpdateRequest:
+      type: object
+      required:
+        - role
+      properties:
+        role:
+          type: string
+          enum: [admin, member]
+          description: New role of the member
+          example: admin
 
     MessagesPage:
       type: object

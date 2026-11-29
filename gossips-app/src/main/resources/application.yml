@@ -33,6 +33,11 @@ management:
         enabled: true
 
 logging:
+  # Уровни: root — всё подряд, org.your.gossips — только наши пакеты (debug-логи сервисов).
+  # Переопределение через env: LOGGING_LEVEL_ROOT / LOGGING_LEVEL_GOSSIPS (info|debug|trace).
+  level:
+    root: ${LOGGING_LEVEL_ROOT:info}
+    org.your.gossips: ${LOGGING_LEVEL_GOSSIPS:debug}
   # requestId проставляет RequestIdFilter из common (MDC), см. LoggingConfig
   pattern:
     level: "%5p [requestId=%X{requestId}]"

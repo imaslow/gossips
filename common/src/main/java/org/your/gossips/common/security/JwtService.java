@@ -2,6 +2,7 @@ package org.your.gossips.common.security;
 
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.SecretKey;
@@ -12,6 +13,7 @@ import java.util.Date;
  * Эмиссия и валидация JWT для всех сервисов.
  * Подпись HS256, секрет общий: security подписывает токены, gateway проверяет локально.
  */
+@Slf4j
 @Component
 public class JwtService {
 
@@ -44,6 +46,8 @@ public class JwtService {
             Jwts.parserBuilder().setSigningKey(key).build().parseClaimsJws(token);
             return true;
         } catch (Exception e) {
+            // Сам токен в лог не пишем — только причину отказа
+            log.debug("JWT отклонён: {}", e.getMessage());
             return false;
         }
     }
@@ -62,6 +66,7 @@ public class JwtService {
                 .getSubject();
     }
 
+    /** Отрезает префикс "Bearer " при наличии; null-safe. */
     private String stripBearer(String authorization) {
         return authorization != null && authorization.startsWith(BEARER_PREFIX)
                 ? authorization.substring(BEARER_PREFIX.length())

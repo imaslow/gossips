@@ -8,9 +8,11 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.your.gossips.common.exception.ErrorCode;
+import org.your.gossips.common.exception.ErrorMessages;
 import org.your.gossips.common.exception.ErrorResponse;
 import org.your.gossips.gossipsapp.exception.AccessDeniedException;
 import org.your.gossips.gossipsapp.exception.KeyNotFoundException;
+import org.your.gossips.gossipsapp.exception.LastAdminException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -28,6 +30,13 @@ public class GlobalExceptionHandler {
                 .body(ErrorResponse.of(ErrorCode.NOT_FOUND, ex.getMessage()));
     }
 
+    /** Конфликт состояния: последний админ группы выходит/лишается прав без преемника. */
+    @ExceptionHandler(LastAdminException.class)
+    public ResponseEntity<ErrorResponse> handleLastAdmin(LastAdminException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ErrorResponse.of(ErrorCode.CONFLICT, ex.getMessage()));
+    }
+
     /** Невалидные query-параметры (курсор, лимит) — кидается из контроллера. */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ErrorResponse> handleBadArgument(IllegalArgumentException ex) {
@@ -40,8 +49,8 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleConstraintViolation(ConstraintViolationException ex) {
         String detail = ex.getConstraintViolations().stream()
                 .findFirst()
-                .map(violation -> violation.getPropertyPath() + ": " + violation.getMessage())
-                .orElse("Invalid request parameters");
+                .map(violation -> violation.getPropertyPath() + ErrorMessages.FIELD_SEPARATOR + violation.getMessage())
+                .orElse(ErrorMessages.INVALID_REQUEST_PARAMETERS);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ErrorResponse.of(ErrorCode.VALIDATION_FAILED, detail));
     }
@@ -52,7 +61,7 @@ public class GlobalExceptionHandler {
                 .flatMap(result -> result.getResolvableErrors().stream())
                 .findFirst()
                 .map(error -> error.getDefaultMessage())
-                .orElse("Invalid request parameters");
+                .orElse(ErrorMessages.INVALID_REQUEST_PARAMETERS);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ErrorResponse.of(ErrorCode.VALIDATION_FAILED, detail));
     }
@@ -62,8 +71,8 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleValidation(MethodArgumentNotValidException ex) {
         String detail = ex.getBindingResult().getFieldErrors().stream()
                 .findFirst()
-                .map(error -> error.getField() + ": " + error.getDefaultMessage())
-                .orElse("Invalid request");
+                .map(error -> error.getField() + ErrorMessages.FIELD_SEPARATOR + error.getDefaultMessage())
+                .orElse(ErrorMessages.INVALID_REQUEST);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ErrorResponse.of(ErrorCode.VALIDATION_FAILED, detail));
     }

@@ -53,19 +53,22 @@ public class RealtimeSocketHandler extends TextWebSocketHandler {
         unregister(session);
     }
 
+    /** Снятие сессии из реестра; username может отсутствовать, если сокет закрыли до авторизации. */
     private void unregister(WebSocketSession session) {
         String username = (String) session.getAttributes().get(USERNAME_ATTRIBUTE);
         if (username != null) {
             registry.unregister(username, session);
+            log.debug("WS: {} отключился (сессия {})", username, session.getId());
         }
     }
 
+    /** Токен из query-параметра ?token=; null, если параметр отсутствует. */
     private String extractToken(URI uri) {
         if (uri == null) {
             return null;
         }
         Map<String, List<String>> params = UriComponentsBuilder.fromUri(uri).build().getQueryParams();
-        List<String> tokens = params.get("token");
+        List<String> tokens = params.get(WsEvents.Fields.TOKEN);
         return tokens == null || tokens.isEmpty() ? null : tokens.getFirst();
     }
 }

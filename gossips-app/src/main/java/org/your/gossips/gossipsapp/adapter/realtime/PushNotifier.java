@@ -36,4 +36,13 @@ public interface PushNotifier {
      * @param readUsername кто прочитал — уходит в тело события
      */
     void pushRead(String toUsername, UUID conversationId, String readUsername);
+
+    /**
+     * Состав или роли участников изменились (добавление/исключение/смена роли):
+     * доставляется как MEMBERS_CHANGED — клиенты перечитывают список участников.
+     * Для исключённого участника событие — сигнал, что диалог исчез из его списка.
+     *
+     * @param toUsername кому доставить (текущий или уже бывший участник)
+     */
+    void pushMembersChanged(String toUsername, UUID conversationId);
 }

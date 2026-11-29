@@ -23,6 +23,13 @@ public interface ConversationPersistence {
     Optional<StoredConversation> findByPair(String userA, String userB);
 
     /**
+     * Диалог по id.
+     *
+     * @return диалог или {@link Optional#empty()}
+     */
+    Optional<StoredConversation> findById(UUID conversationId);
+
+    /**
      * Создаёт pair-диалог с двумя участниками (атомарно).
      *
      * @param userA один участник
@@ -58,7 +65,31 @@ public interface ConversationPersistence {
     List<String> findMemberUsernames(UUID conversationId);
 
     /**
-     * Все участники диалога с отображаемыми именами.
+     * Все участники диалога с отображаемыми именами и ролями.
      */
     List<ConversationMember> findMemberSummaries(UUID conversationId);
+
+    /**
+     * Добавляет участника в диалог (роль member).
+     *
+     * @return {@code true}, если добавлен; {@code false}, если уже был участником
+     */
+    boolean addMember(UUID conversationId, String username);
+
+    /**
+     * Удаляет участника из диалога.
+     *
+     * @return {@code true}, если удалён; {@code false}, если не был участником
+     */
+    boolean removeMember(UUID conversationId, String username);
+
+    /**
+     * Меняет роль участника.
+     */
+    void updateRole(UUID conversationId, String username, String role);
+
+    /**
+     * Число админов диалога.
+     */
+    int countAdmins(UUID conversationId);
 }

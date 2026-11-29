@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { format } from "date-fns";
-import { ArrowLeft, Check, CheckCheck, History, Lock, ShieldAlert, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, History, Lock, ShieldAlert, ShieldCheck, Users } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,7 @@ import { decryptMessage, encryptGroupMessage, encryptMessage, ensureIdentity } f
 import { fetchPeerKey } from "@/lib/keys";
 import type { Conversation, ConversationMember, Message, MessagesPage, PublicKeyInfo } from "@/lib/types";
 import type { LiveMessage } from "@/sections/MessengerView";
+import MembersDialog from "@/sections/MembersDialog";
 import VerifyKeyDialog from "@/sections/VerifyKeyDialog";
 
 /** Сообщение с расшифрованным текстом для отображения. */
@@ -29,6 +30,12 @@ export interface ReadTick {
   conversationId: string;
 }
 
+/** Тик «состав/роли группы изменились» — перечитываем участников и ключи. */
+export interface MembersTick {
+  seq: number;
+  conversationId: string;
+}
+
 interface ChatViewProps {
   conversation: Conversation;
   currentUsername: string;
@@ -41,6 +48,10 @@ interface ChatViewProps {
   typingTick?: TypingTick | null;
   /** Тик «прочитано» от собеседника. */
   readTick?: ReadTick | null;
+  /** Тик «состав группы изменился» — обновляем участников и ключи. */
+  membersTick?: MembersTick | null;
+  /** Текущий пользователь вышел из активной группы — закрываем чат. */
+  onLeft: () => void;
 }
 
 /** Размер страницы истории; сервер клампит в [1, maxLimit] (см. PaginationProperties). */
@@ -56,7 +67,7 @@ const MESSAGES_BASE = (conversationId: string) => `/api/conversations/${conversa
  * base64(JSON), здесь расшифровываем своим приватным ключом (см. lib/crypto).
  * Для группы ключи всех участников запрашиваются по /members + /api/keys/{username}.
  */
-export default function ChatView({ conversation, currentUsername, onBack, onActivity, liveMessage, typingTick, readTick }: ChatViewProps) {
+export default function ChatView({ conversation, currentUsername, onBack, onActivity, liveMessage, typingTick, readTick, membersTick, onLeft }: ChatViewProps) {
   const isGroup = conversation.type === "group";
   const [messages, setMessages] = useState<DisplayMessage[] | null>(null);
   const [nextBeforeId, setNextBeforeId] = useState<string | null>(null);
@@ -68,6 +79,7 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const [memberKeys, setMemberKeys] = useState<Map<string, PublicKeyInfo> | null>(null);
   /** Группа: участники без опубликованного ключа — отправка недоступна. */
   const [missingKeys, setMissingKeys] = useState<string[]>([]);
+  const [membersOpen, setMembersOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -78,15 +90,23 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const scrollAdjust = useRef(0);
   const lastTypingSent = useRef(0);
   const typingTimer = useRef<number | null>(null);
+  /** Группа и момент нашего вступления — нужны decryptOne для границы истории (без ре-рендер эффектов). */
+  const isGroupRef = useRef(isGroup);
+  isGroupRef.current = isGroup;
+  const myJoinedAtRef = useRef<string | null>(null);
 
   const decryptOne = useCallback(
     async (message: Message) => ({
       ...message,
       plain: message.encrypted
-        ? await decryptMessage(await ensureIdentity(), message.content, {
-            isOwn: message.username === currentUsername,
-            username: currentUsername,
-          }).catch(() => "⚠ Не удалось расшифровать")
+        ? // E2E-группа: сообщения до нашего вступления шифровались без нашего ключа —
+          // расшифровка заведомо не удалась бы, показываем понятную заглушку-разметку границы
+          isGroupRef.current && myJoinedAtRef.current && message.timestamp < myJoinedAtRef.current
+          ? "🔒 Сообщение зашифровано до вашего вступления в группу"
+          : await decryptMessage(await ensureIdentity(), message.content, {
+              isOwn: message.username === currentUsername,
+              username: currentUsername,
+            }).catch(() => "⚠ Не удалось расшифровать")
         : message.content,
     }),
     [currentUsername],
@@ -106,9 +126,12 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     setMembers(null);
     setMemberKeys(null);
     setMissingKeys([]);
+    myJoinedAtRef.current = null;
     try {
       const memberList = await api<ConversationMember[]>(`/api/conversations/${conversation.id}/members`);
       setMembers(memberList);
+      myJoinedAtRef.current =
+        memberList.find((m) => m.username === currentUsername)?.joinedAt ?? null;
       const keys = new Map<string, PublicKeyInfo>();
       const missing: string[] = [];
       for (const member of memberList) {
@@ -125,7 +148,7 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
       setMemberKeys(new Map());
       setMissingKeys(["участники недоступны"]);
     }
-  }, [conversation.id]);
+  }, [conversation.id, currentUsername]);
 
   useEffect(() => {
     setError(null);
@@ -222,6 +245,14 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
       ),
     );
   }, [readTick, conversation.id, currentUsername]);
+
+  // Состав/роли группы изменились (нашими руками или чужими) — перечитываем участников
+  useEffect(() => {
+    if (!membersTick || membersTick.conversationId !== conversation.id || !isGroup) {
+      return;
+    }
+    loadGroupKeys();
+  }, [membersTick, conversation.id, isGroup, loadGroupKeys]);
 
   // «Печатает…»: каждый тик показывает индикатор, гаснет по таймауту
   useEffect(() => {
@@ -330,6 +361,17 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
             {peerTyping && <span className="text-primary"> · печатает…</span>}
           </span>
         </div>
+        {isGroup && (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setMembersOpen(true)}
+            aria-label="Участники группы"
+            title="Участники группы"
+          >
+            <Users className="size-4" aria-hidden />
+          </Button>
+        )}
       </header>
 
       {/* Предупреждения */}
@@ -366,6 +408,16 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
             <p className="py-8 text-center text-sm text-muted-foreground">Загрузка сообщений…</p>
           )}
           {[...(messages ?? [])].reverse().map((message) => {
+            if (message.system) {
+              // Серверное событие группы: создание, вступление, выход, роли — без пузыря, по центру
+              return (
+                <div key={message.id} className="flex justify-center py-1">
+                  <span className="rounded-full bg-secondary/70 px-3 py-1 text-xs text-muted-foreground">
+                    {message.plain}
+                  </span>
+                </div>
+              );
+            }
             const own = message.username === currentUsername;
             const author = isGroup && !own
               ? members?.find((m) => m.username === message.username)?.displayName || message.username
@@ -438,6 +490,22 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
           </Button>
         </form>
       </div>
+
+      {isGroup && (
+        <MembersDialog
+          open={membersOpen}
+          onOpenChange={setMembersOpen}
+          conversationId={conversation.id}
+          title={title}
+          currentUsername={currentUsername}
+          members={members}
+          onReload={() => loadGroupKeys()}
+          onLeft={() => {
+            setMembersOpen(false);
+            onLeft();
+          }}
+        />
+      )}
 
       {!isGroup && conversation.peer && (
         <VerifyKeyDialog

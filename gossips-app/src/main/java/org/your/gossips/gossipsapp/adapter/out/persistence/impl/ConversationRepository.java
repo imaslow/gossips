@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import org.your.gossips.gossipsapp.adapter.out.persistence.ConversationPersistence;
 import org.your.gossips.gossipsapp.adapter.out.model.ConversationMember;
+import org.your.gossips.gossipsapp.conversation.ConversationAttributes;
 import org.your.gossips.gossipsapp.adapter.out.model.ConversationSummary;
 import org.your.gossips.gossipsapp.adapter.out.model.StoredConversation;
 import org.your.gossips.gossipsapp.jooq.tables.records.ConversationMembersRecord;
@@ -27,9 +28,6 @@ import static org.your.gossips.gossipsapp.jooq.tables.Profiles.PROFILES;
 @RequiredArgsConstructor
 public class ConversationRepository implements ConversationPersistence {
 
-    private static final String TYPE_PAIR = "pair";
-    private static final String TYPE_GROUP = "group";
-
     private final DSLContext dsl;
 
     @Override
@@ -43,7 +41,16 @@ public class ConversationRepository implements ConversationPersistence {
                 .join(m2).on(m2.field(CONVERSATION_MEMBERS.CONVERSATION_ID).eq(CONVERSATIONS.ID))
                 .where(m1.field(CONVERSATION_MEMBERS.USERNAME).eq(userA))
                 .and(m2.field(CONVERSATION_MEMBERS.USERNAME).eq(userB))
-                .and(CONVERSATIONS.TYPE.eq(TYPE_PAIR))
+                .and(CONVERSATIONS.TYPE.eq(ConversationAttributes.Types.PAIR))
+                .fetchOptionalInto(StoredConversation.class);
+    }
+
+    @Override
+    public Optional<StoredConversation> findById(UUID conversationId) {
+        return dsl.select(CONVERSATIONS.ID, CONVERSATIONS.CREATED_AT,
+                        CONVERSATIONS.TYPE, CONVERSATIONS.TITLE, CONVERSATIONS.CREATED_BY)
+                .from(CONVERSATIONS)
+                .where(CONVERSATIONS.ID.eq(conversationId))
                 .fetchOptionalInto(StoredConversation.class);
     }
 
@@ -52,7 +59,7 @@ public class ConversationRepository implements ConversationPersistence {
     public StoredConversation createForPair(String userA, String userB) {
         ConversationsRecord conversation = dsl.insertInto(CONVERSATIONS)
                 .set(CONVERSATIONS.ID, UUID.randomUUID())
-                .set(CONVERSATIONS.TYPE, TYPE_PAIR)
+                .set(CONVERSATIONS.TYPE, ConversationAttributes.Types.PAIR)
                 .set(CONVERSATIONS.CREATED_BY, userA)
                 .returning()
                 .fetchOne();
@@ -72,7 +79,7 @@ public class ConversationRepository implements ConversationPersistence {
     public StoredConversation createGroup(String creator, List<String> members, String title) {
         ConversationsRecord conversation = dsl.insertInto(CONVERSATIONS)
                 .set(CONVERSATIONS.ID, UUID.randomUUID())
-                .set(CONVERSATIONS.TYPE, TYPE_GROUP)
+                .set(CONVERSATIONS.TYPE, ConversationAttributes.Types.GROUP)
                 .set(CONVERSATIONS.TITLE, title)
                 .set(CONVERSATIONS.CREATED_BY, creator)
                 .returning()
@@ -82,6 +89,8 @@ public class ConversationRepository implements ConversationPersistence {
             ConversationMembersRecord member = dsl.newRecord(CONVERSATION_MEMBERS);
             member.setConversationId(conversation.getId());
             member.setUsername(username);
+            // Создатель — первый админ группы, остальные входят обычными участниками
+            member.setRole(username.equals(creator) ? ConversationAttributes.Roles.ADMIN : ConversationAttributes.Roles.MEMBER);
             member.insert();
         }
         return new StoredConversation(conversation.getId(), conversation.getCreatedAt(),
@@ -98,7 +107,7 @@ public class ConversationRepository implements ConversationPersistence {
                 .from(CONVERSATION_MEMBERS)
                 .where(CONVERSATION_MEMBERS.CONVERSATION_ID.eq(CONVERSATIONS.ID))
                 .and(CONVERSATION_MEMBERS.USERNAME.ne(username))
-                .and(CONVERSATIONS.TYPE.eq(TYPE_PAIR))
+                .and(CONVERSATIONS.TYPE.eq(ConversationAttributes.Types.PAIR))
                 .limit(1)
                 .asField("peer");
         Field<String> peerDisplayName = dsl.select(coalesce(PROFILES.DISPLAY_NAME, CONVERSATION_MEMBERS.USERNAME))
@@ -106,9 +115,9 @@ public class ConversationRepository implements ConversationPersistence {
                 .leftJoin(PROFILES).on(PROFILES.USERNAME.eq(CONVERSATION_MEMBERS.USERNAME))
                 .where(CONVERSATION_MEMBERS.CONVERSATION_ID.eq(CONVERSATIONS.ID))
                 .and(CONVERSATION_MEMBERS.USERNAME.ne(username))
-                .and(CONVERSATIONS.TYPE.eq(TYPE_PAIR))
+                .and(CONVERSATIONS.TYPE.eq(ConversationAttributes.Types.PAIR))
                 .limit(1)
-                .asField("displayName");
+                .asField(Aliases.DISPLAY_NAME);
 
         Field<OffsetDateTime> lastMessageAt = dsl.select(MESSAGES.CREATED_AT)
                 .from(MESSAGES)
@@ -139,8 +148,8 @@ public class ConversationRepository implements ConversationPersistence {
                         CONVERSATIONS.ID,
                         peerUsername,
                         peerDisplayName,
-                        CONVERSATIONS.TYPE.as("type"),
-                        CONVERSATIONS.TITLE.as("title"),
+                        CONVERSATIONS.TYPE,
+                        CONVERSATIONS.TITLE,
                         CONVERSATIONS.CREATED_AT,
                         lastMessage,
                         lastMessageAt,
@@ -174,11 +183,50 @@ public class ConversationRepository implements ConversationPersistence {
     @Override
     public List<ConversationMember> findMemberSummaries(UUID conversationId) {
         return dsl.select(CONVERSATION_MEMBERS.USERNAME,
-                        coalesce(PROFILES.DISPLAY_NAME, CONVERSATION_MEMBERS.USERNAME).as("displayName"))
+                        coalesce(PROFILES.DISPLAY_NAME, CONVERSATION_MEMBERS.USERNAME).as(Aliases.DISPLAY_NAME),
+                        CONVERSATION_MEMBERS.ROLE,
+                        CONVERSATION_MEMBERS.JOINED_AT)
                 .from(CONVERSATION_MEMBERS)
                 .leftJoin(PROFILES).on(PROFILES.USERNAME.eq(CONVERSATION_MEMBERS.USERNAME))
                 .where(CONVERSATION_MEMBERS.CONVERSATION_ID.eq(conversationId))
                 .orderBy(CONVERSATION_MEMBERS.JOINED_AT.asc())
                 .fetchInto(ConversationMember.class);
+    }
+
+    @Override
+    public boolean addMember(UUID conversationId, String username) {
+        // ON CONFLICT DO NOTHING: повторное добавление — не ошибка, просто no-op
+        return dsl.insertInto(CONVERSATION_MEMBERS)
+                .set(CONVERSATION_MEMBERS.CONVERSATION_ID, conversationId)
+                .set(CONVERSATION_MEMBERS.USERNAME, username)
+                .onConflictDoNothing()
+                .execute() > 0;
+    }
+
+    @Override
+    public boolean removeMember(UUID conversationId, String username) {
+        return dsl.deleteFrom(CONVERSATION_MEMBERS)
+                .where(CONVERSATION_MEMBERS.CONVERSATION_ID.eq(conversationId))
+                .and(CONVERSATION_MEMBERS.USERNAME.eq(username))
+                .execute() > 0;
+    }
+
+    @Override
+    public void updateRole(UUID conversationId, String username, String role) {
+        dsl.update(CONVERSATION_MEMBERS)
+                .set(CONVERSATION_MEMBERS.ROLE, role)
+                .where(CONVERSATION_MEMBERS.CONVERSATION_ID.eq(conversationId))
+                .and(CONVERSATION_MEMBERS.USERNAME.eq(username))
+                .execute();
+    }
+
+    @Override
+    public int countAdmins(UUID conversationId) {
+        // Агрегат без GROUP BY возвращает ровно одну строку — fetchSingle (не null), а не fetchOne
+        return dsl.selectCount()
+                .from(CONVERSATION_MEMBERS)
+                .where(CONVERSATION_MEMBERS.CONVERSATION_ID.eq(conversationId))
+                .and(CONVERSATION_MEMBERS.ROLE.eq(ConversationAttributes.Roles.ADMIN))
+                .fetchSingle(0, int.class);
     }
 }

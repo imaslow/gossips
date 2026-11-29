@@ -5,6 +5,7 @@ package org.your.gossips.common;
  */
 public final class ApiPaths {
 
+    /** Запрещающий конструктор — класс-хелдер констант путей. */
     private ApiPaths() {
     }
 
@@ -15,6 +16,7 @@ public final class ApiPaths {
         public static final String REFRESH = BASE + "/refresh";
         public static final String LOGOUT = BASE + "/logout";
 
+        /** Запрещающий конструктор — класс-хелдер констант путей. */
         private Auth() {
         }
     }
@@ -24,9 +26,12 @@ public final class ApiPaths {
         public static final String GROUP = BASE + "/group";
         public static final String MESSAGES = BASE + "/{conversationId}/messages";
         public static final String MEMBERS = BASE + "/{conversationId}/members";
+        public static final String MEMBER = MEMBERS + USERNAME_VAR;
+        public static final String MEMBER_ROLE = MEMBER + "/role";
         public static final String READ = BASE + "/{conversationId}/read";
         public static final String TYPING = BASE + "/{conversationId}/typing";
 
+        /** Запрещающий конструктор — класс-хелдер констант путей. */
         private Conversations() {
         }
     }
@@ -38,6 +43,7 @@ public final class ApiPaths {
     public static final class Realtime {
         public static final String WS = "/ws";
 
+        /** Запрещающий конструктор — класс-хелдер констант путей. */
         private Realtime() {
         }
     }
@@ -45,17 +51,19 @@ public final class ApiPaths {
     public static final class Keys {
         public static final String BASE = "/api/keys";
         public static final String ME = BASE + "/me";
-        public static final String USER = BASE + "/{username}";
+        public static final String USER = BASE + USERNAME_VAR;
         public static final String VERIFY = USER + "/verify";
 
+        /** Запрещающий конструктор — класс-хелдер констант путей. */
         private Keys() {
         }
     }
 
     public static final class Contacts {
         public static final String BASE = "/api/contacts";
-        public static final String BY_USERNAME = BASE + "/{username}";
+        public static final String BY_USERNAME = BASE + USERNAME_VAR;
 
+        /** Запрещающий конструктор — класс-хелдер констант путей. */
         private Contacts() {
         }
     }
@@ -64,7 +72,11 @@ public final class ApiPaths {
         public static final String BASE = "/api/profiles";
         public static final String ME = BASE + "/me";
 
+        /** Запрещающий конструктор — класс-хелдер констант путей. */
         private Profiles() {
         }
     }
+
+    /** Path-переменная логина в эндпоинтах с {username}. */
+    private static final String USERNAME_VAR = "/{username}";
 }

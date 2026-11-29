@@ -1,5 +1,5 @@
 # Весь стек gossips одной командой: docker compose up --build
-# Порты на хосте: gateway 8080, security 8081, app 8082, postgres 5434 (как у локального контейнера разработки).
+# Порты на хосте: web 7100, gateway 8080, security 8081, app 8082, postgres 5434 (как у локального контейнера разработки).
 
 services:
   postgres:
@@ -88,6 +88,17 @@ services:
       retries: 12
     ports:
       - "8080:8080"
+
+  # Фронтенд: собранная статика за nginx, /api → gateway, /ws → app
+  web:
+    build: ./gossips-web
+    depends_on:
+      gateway:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+    ports:
+      - "7100:80"
 
 volumes:
   gossips-pgdata:

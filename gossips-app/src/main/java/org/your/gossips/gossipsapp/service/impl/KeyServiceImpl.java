@@ -1,6 +1,7 @@
 package org.your.gossips.gossipsapp.service.impl;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.your.gossips.common.dto.KeyVerifyRequest;
 import org.your.gossips.common.dto.PublicKeyInfo;
@@ -15,6 +16,7 @@ import org.your.gossips.gossipsapp.service.KeyService;
 
 import java.time.OffsetDateTime;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class KeyServiceImpl implements KeyService {
@@ -30,6 +32,8 @@ public class KeyServiceImpl implements KeyService {
                 request.getFingerprint(),
                 OffsetDateTime.now(),
                 OffsetDateTime.now()));
+        // Логируем fingerprint, а не сам ключ: публичный ключ и так публичный, но лог короче
+        log.debug("Публичный ключ опубликован: '{}' (fingerprint={})", username, request.getFingerprint());
         return keyMapper.toDto(stored);
     }
 
@@ -45,6 +49,7 @@ public class KeyServiceImpl implements KeyService {
         StoredKey key = requireKey(username);
         PublicKeyInfo dto = keyMapper.toDto(key);
         dto.setVerified(isVerifiedWith(caller, username, key.fingerprint()));
+        log.debug("Ключ запрошен для E2E: caller='{}', owner='{}', verified={}", caller, username, dto.getVerified());
         return dto;
     }
 
@@ -52,14 +57,17 @@ public class KeyServiceImpl implements KeyService {
     public VerificationInfo verify(String caller, String username, KeyVerifyRequest request) {
         StoredKeyVerification saved = keyPersistence.upsertVerification(
                 caller, username, request.getFingerprint());
+        log.debug("Ключ верифицирован: caller='{}', owner='{}'", caller, username);
         return keyMapper.toDto(saved);
     }
 
     @Override
     public void unverify(String caller, String username) {
         keyPersistence.deleteVerification(caller, username);
+        log.debug("Верификация ключа снята: caller='{}', owner='{}'", caller, username);
     }
 
+    /** Публичный ключ пользователя; при отсутствии — KeyNotFoundException (404). */
     private StoredKey requireKey(String username) {
         return keyPersistence.findByUsername(username)
                 .orElseThrow(() -> new KeyNotFoundException(username));

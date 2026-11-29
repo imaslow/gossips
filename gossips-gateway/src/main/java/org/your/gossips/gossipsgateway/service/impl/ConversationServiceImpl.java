@@ -6,6 +6,7 @@ import org.your.gossips.common.dto.Conversation;
 import org.your.gossips.common.dto.ConversationCreateRequest;
 import org.your.gossips.common.dto.ConversationGroupCreateRequest;
 import org.your.gossips.common.dto.ConversationMember;
+import org.your.gossips.common.dto.ConversationRoleUpdateRequest;
 import org.your.gossips.common.dto.Message;
 import org.your.gossips.common.dto.MessageRequest;
 import org.your.gossips.common.dto.MessagesPage;
@@ -51,6 +52,22 @@ public class ConversationServiceImpl implements ConversationService {
         // Автор — всегда владелец токена: клиентский username игнорируем
         request.setUsername(username);
         return appClient.sendConversationMessage(username, conversationId, request);
+    }
+
+    @Override
+    public void addMember(String username, UUID conversationId, String targetUsername) {
+        appClient.addConversationMember(username, conversationId, targetUsername);
+    }
+
+    @Override
+    public void removeMember(String username, UUID conversationId, String targetUsername) {
+        appClient.removeConversationMember(username, conversationId, targetUsername);
+    }
+
+    @Override
+    public void changeRole(String username, UUID conversationId, String targetUsername,
+                           ConversationRoleUpdateRequest request) {
+        appClient.updateConversationMemberRole(username, conversationId, targetUsername, request);
     }
 
     @Override

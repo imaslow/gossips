@@ -15,7 +15,7 @@ import { connectRealtime } from "@/lib/realtime";
 import type { Contact, Conversation, Message } from "@/lib/types";
 import { useAuth } from "@/hooks/use-auth";
 import ChatView from "@/sections/ChatView";
-import type { ReadTick, TypingTick } from "@/sections/ChatView";
+import type { MembersTick, ReadTick, TypingTick } from "@/sections/ChatView";
 import ContactsView from "@/sections/ContactsView";
 import ProfileDialog from "@/sections/ProfileDialog";
 
@@ -61,12 +61,14 @@ export default function MessengerView() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [liveTyping, setLiveTyping] = useState<TypingTick | null>(null);
   const [liveRead, setLiveRead] = useState<ReadTick | null>(null);
+  const [liveMembers, setLiveMembers] = useState<MembersTick | null>(null);
 
   const activeRef = useRef<Conversation | null>(null);
   activeRef.current = active;
   const liveSeq = useRef(0);
   const typingSeq = useRef(0);
   const readSeq = useRef(0);
+  const membersSeq = useRef(0);
 
   const username = session?.username ?? "";
   const usernameRef = useRef(username);
@@ -108,6 +110,13 @@ export default function MessengerView() {
           if (activeRef.current?.id === event.conversationId && isFromOtherSide(event.username)) {
             readSeq.current += 1;
             setLiveRead({ seq: readSeq.current, conversationId: event.conversationId });
+          }
+          return;
+        }
+        if (event.type === "MEMBERS_CHANGED") {
+          if (activeRef.current?.id === event.conversationId) {
+            membersSeq.current += 1;
+            setLiveMembers({ seq: membersSeq.current, conversationId: event.conversationId });
           }
           return;
         }
@@ -174,6 +183,13 @@ export default function MessengerView() {
     const total = (conversations ?? []).reduce((sum, c) => sum + c.unreadCount, 0);
     document.title = total > 0 ? `(${total}) Gossips` : "Gossips";
   }, [conversations]);
+
+  // Исключили из группы (или диалог исчез) — активный чат закрываем
+  useEffect(() => {
+    if (active && conversations && !conversations.some((c) => c.id === active.id)) {
+      closeConversation();
+    }
+  }, [conversations, active]);
 
   const openConversation = (conversation: Conversation) => {
     setActive(conversation);
@@ -395,6 +411,8 @@ export default function MessengerView() {
           liveMessage={live}
           typingTick={liveTyping}
           readTick={liveRead}
+          membersTick={liveMembers}
+          onLeft={refresh}
         />
       ) : (
         <main className="hidden min-w-0 flex-1 items-center justify-center bg-background p-8 md:flex">

@@ -1,6 +1,7 @@
 package org.your.gossips.gossipssecurity.service.impl;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -15,6 +16,7 @@ import org.your.gossips.gossipssecurity.service.TokenService;
 /**
  * Регистрация и вход. Пароли хешируются BCrypt, сырые никуда дальше не уходят.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AuthServiceImpl implements AuthService {
@@ -32,17 +34,23 @@ public class AuthServiceImpl implements AuthService {
 
         String passwordHash = passwordEncoder.encode(userCredentials.getPassword());
         StoredUser saved = userPersistence.insert(new StoredUser(null, userCredentials.getUsername(), passwordHash, null));
+        log.debug("Пользователь зарегистрирован: '{}' (id={})", saved.username(), saved.id());
         return tokenService.issueTokens(saved.id(), saved.username());
     }
 
     @Override
     public AuthResponse login(UserCredentials userCredentials) {
         StoredUser user = userPersistence.findByUsername(userCredentials.getUsername())
-                .orElseThrow(() -> new BadCredentialsException("User not found"));
+                .orElseThrow(() -> {
+                    log.debug("Вход не выполнен: '{}' — пользователь не найден", userCredentials.getUsername());
+                    return new BadCredentialsException("User not found");
+                });
 
         if (!passwordEncoder.matches(userCredentials.getPassword(), user.passwordHash())) {
+            log.debug("Вход не выполнен: '{}' — неверный пароль", user.username());
             throw new BadCredentialsException("Invalid password");
         }
+        log.debug("Вход выполнен: '{}'", user.username());
         return tokenService.issueTokens(user.id(), user.username());
     }
 }

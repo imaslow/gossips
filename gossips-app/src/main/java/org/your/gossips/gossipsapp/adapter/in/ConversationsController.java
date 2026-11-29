@@ -7,6 +7,7 @@ import org.your.gossips.common.dto.Conversation;
 import org.your.gossips.common.dto.ConversationCreateRequest;
 import org.your.gossips.common.dto.ConversationGroupCreateRequest;
 import org.your.gossips.common.dto.ConversationMember;
+import org.your.gossips.common.dto.ConversationRoleUpdateRequest;
 import org.your.gossips.common.dto.Message;
 import org.your.gossips.common.dto.MessageRequest;
 import org.your.gossips.common.dto.MessagesPage;
@@ -37,6 +38,25 @@ public class ConversationsController implements ConversationsApi {
     @Override
     public ResponseEntity<List<ConversationMember>> getConversationMembers(String xUsername, UUID conversationId) {
         return ResponseEntity.ok(conversationService.getMembers(xUsername, conversationId));
+    }
+
+    @Override
+    public ResponseEntity<Void> addConversationMember(String xUsername, UUID conversationId, String username) {
+        conversationService.addMember(xUsername, conversationId, username);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> removeConversationMember(String xUsername, UUID conversationId, String username) {
+        conversationService.removeMember(xUsername, conversationId, username);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> updateConversationMemberRole(String xUsername, UUID conversationId, String username,
+                                                             ConversationRoleUpdateRequest conversationRoleUpdateRequest) {
+        conversationService.changeRole(xUsername, conversationId, username, conversationRoleUpdateRequest.getRole().getValue());
+        return ResponseEntity.noContent().build();
     }
 
     @Override

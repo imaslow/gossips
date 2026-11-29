@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.your.gossips.common.exception.ErrorCode;
+import org.your.gossips.common.exception.ErrorMessages;
 import org.your.gossips.common.exception.ErrorResponse;
 import org.your.gossips.gossipsgateway.common.exception.ServiceUnavailableException;
 import org.your.gossips.gossipsgateway.common.exception.UnauthorizedException;
@@ -52,8 +53,8 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleConstraintViolation(jakarta.validation.ConstraintViolationException ex) {
         String detail = ex.getConstraintViolations().stream()
                 .findFirst()
-                .map(violation -> violation.getPropertyPath() + ": " + violation.getMessage())
-                .orElse("Invalid request parameters");
+                .map(violation -> violation.getPropertyPath() + ErrorMessages.FIELD_SEPARATOR + violation.getMessage())
+                .orElse(ErrorMessages.INVALID_REQUEST_PARAMETERS);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ErrorResponse.of(ErrorCode.VALIDATION_FAILED, detail));
     }
@@ -65,7 +66,7 @@ public class GlobalExceptionHandler {
                 .flatMap(result -> result.getResolvableErrors().stream())
                 .findFirst()
                 .map(error -> error.getDefaultMessage())
-                .orElse("Invalid request parameters");
+                .orElse(ErrorMessages.INVALID_REQUEST_PARAMETERS);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ErrorResponse.of(ErrorCode.VALIDATION_FAILED, detail));
     }
@@ -92,8 +93,8 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleValidation(MethodArgumentNotValidException ex) {
         String detail = ex.getBindingResult().getFieldErrors().stream()
                 .findFirst()
-                .map(error -> error.getField() + ": " + error.getDefaultMessage())
-                .orElse("Invalid request");
+                .map(error -> error.getField() + ErrorMessages.FIELD_SEPARATOR + error.getDefaultMessage())
+                .orElse(ErrorMessages.INVALID_REQUEST);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ErrorResponse.of(ErrorCode.VALIDATION_FAILED, detail));
     }

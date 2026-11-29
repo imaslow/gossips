@@ -67,7 +67,7 @@ public class ContactRepository implements ContactPersistence {
         return dsl.select(
                         CONTACTS.OWNER_USERNAME,
                         CONTACTS.CONTACT_USERNAME,
-                        coalesce(PROFILES.DISPLAY_NAME, CONTACTS.CONTACT_USERNAME).as("displayName"),
+                        coalesce(PROFILES.DISPLAY_NAME, CONTACTS.CONTACT_USERNAME).as(Aliases.DISPLAY_NAME),
                         CONTACTS.CREATED_AT)
                 .from(CONTACTS)
                 .leftJoin(PROFILES).on(PROFILES.USERNAME.eq(CONTACTS.CONTACT_USERNAME));

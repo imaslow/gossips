@@ -105,6 +105,34 @@ class AuthFlowTests extends PostgresIT {
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 
+    @Test
+    void loginIssuesTokenPairForValidCredentials() throws Exception {
+        register("login-ok", "password-123").andExpect(status().isOk());
+
+        AuthResponse login = readBody(postJson(ApiPaths.Auth.LOGIN,
+                new UserCredentials("login-ok", "password-123"))
+                .andExpect(status().isOk()), AuthResponse.class);
+
+        assertThat(login.getUsername()).isEqualTo("login-ok");
+        assertThat(login.getToken()).isNotBlank();
+        assertThat(login.getRefreshToken()).isNotBlank();
+    }
+
+    @Test
+    void weakPasswordIsRejected() throws Exception {
+        // минимум 8 символов из спеки (min=8)
+        postJson(ApiPaths.Auth.REGISTER, new UserCredentials("weak-pass-user", "short"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void refreshWithGarbageTokenIsUnauthorized() throws Exception {
+        postJson(ApiPaths.Auth.REFRESH, new RefreshTokenRequest("not-a-real-refresh-token"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
+    }
+
     private ResultActions register(String username, String password) throws Exception {
         return postJson(ApiPaths.Auth.REGISTER, new UserCredentials(username, password));
     }

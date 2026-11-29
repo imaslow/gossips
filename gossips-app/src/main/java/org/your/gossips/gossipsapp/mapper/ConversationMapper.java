@@ -23,5 +23,12 @@ public interface ConversationMapper {
         return Conversation.TypeEnum.fromValue(type);
     }
 
+    // Роль так же мапится через fromValue: в DTO-енуме ADMIN("admin"), MEMBER("member")
+    @Mapping(target = "role", source = "role", qualifiedByName = "memberRole")
     ConversationMember toDto(org.your.gossips.gossipsapp.adapter.out.model.ConversationMember member);
+
+    @Named("memberRole")
+    default ConversationMember.RoleEnum mapRole(String role) {
+        return ConversationMember.RoleEnum.fromValue(role);
+    }
 }

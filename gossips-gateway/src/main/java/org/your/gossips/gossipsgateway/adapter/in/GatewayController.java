@@ -10,6 +10,7 @@ import org.your.gossips.common.dto.Conversation;
 import org.your.gossips.common.dto.ConversationCreateRequest;
 import org.your.gossips.common.dto.ConversationGroupCreateRequest;
 import org.your.gossips.common.dto.ConversationMember;
+import org.your.gossips.common.dto.ConversationRoleUpdateRequest;
 import org.your.gossips.common.dto.Message;
 import org.your.gossips.common.dto.MessageRequest;
 import org.your.gossips.common.dto.MessagesPage;
@@ -116,6 +117,27 @@ public class GatewayController implements GatewayAuthApi {
     @Override
     public ResponseEntity<Void> gatewaySignalTyping(UUID conversationId, String authorization) {
         conversationService.signalTyping(accessService.requireUsername(authorization), conversationId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> gatewayAddConversationMember(UUID conversationId, String username, String authorization) {
+        conversationService.addMember(accessService.requireUsername(authorization), conversationId, username);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> gatewayRemoveConversationMember(UUID conversationId, String username, String authorization) {
+        conversationService.removeMember(accessService.requireUsername(authorization), conversationId, username);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> gatewayUpdateConversationMemberRole(UUID conversationId, String username,
+                                                                    ConversationRoleUpdateRequest conversationRoleUpdateRequest,
+                                                                    String authorization) {
+        conversationService.changeRole(accessService.requireUsername(authorization), conversationId, username,
+                conversationRoleUpdateRequest);
         return ResponseEntity.noContent().build();
     }
 

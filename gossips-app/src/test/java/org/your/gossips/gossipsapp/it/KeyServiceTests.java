@@ -63,6 +63,21 @@ class KeyServiceTests extends PostgresIT {
     }
 
     @Test
+    void mismatchedFingerprintNeverCountsAsVerified() {
+        keyService.publish("mismatch-bob", KEY_V1);
+
+        // сверка с чужим/ошибочным отпечатком сохраняется, но флаг не взводится
+        keyService.verify("mismatch-alice", "mismatch-bob",
+                new KeyVerifyRequest("fp-that-does-not-match"));
+        assertThat(keyService.getFor("mismatch-alice", "mismatch-bob").getVerified()).isFalse();
+
+        // поверх неё верификация правильного отпечатка работает
+        keyService.verify("mismatch-alice", "mismatch-bob",
+                new KeyVerifyRequest(KEY_V1.getFingerprint()));
+        assertThat(keyService.getFor("mismatch-alice", "mismatch-bob").getVerified()).isTrue();
+    }
+
+    @Test
     void unverifyRemovesVerification() {
         keyService.publish("unverify-bob", KEY_V1);
         keyService.verify("unverify-alice", "unverify-bob", new KeyVerifyRequest(KEY_V1.getFingerprint()));

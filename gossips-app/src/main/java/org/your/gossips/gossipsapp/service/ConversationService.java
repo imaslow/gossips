@@ -31,11 +31,41 @@ public interface ConversationService {
     Conversation createGroup(String username, List<String> usernames, String title);
 
     /**
-     * Участники диалога с отображаемыми именами. Доступ только участникам.
+     * Участники диалога с отображаемыми именами и ролями. Доступ только участникам.
      *
      * @throws org.your.gossips.gossipsapp.exception.AccessDeniedException если username не участник диалога
      */
     List<ConversationMember> getMembers(String username, UUID conversationId);
+
+    /**
+     * Добавляет участника в группу. Добавлять может любой участник.
+     *
+     * @throws org.your.gossips.gossipsapp.exception.AccessDeniedException если username не участник диалога
+     * @throws IllegalArgumentException если диалог не группа или target уже участник
+     */
+    void addMember(String username, UUID conversationId, String target);
+
+    /**
+     * Исключает участника из группы. Исключать может админ; любой участник может
+     * выйти сам (target == username). Единственный админ не может быть исключён
+     * или выйти без передачи прав.
+     *
+     * @throws org.your.gossips.gossipsapp.exception.AccessDeniedException если нет прав
+     * @throws org.your.gossips.gossipsapp.exception.LastAdminException если исключается/выходит единственный админ
+     * @throws IllegalArgumentException если диалог не группа или target не участник
+     */
+    void removeMember(String username, UUID conversationId, String target);
+
+    /**
+     * Назначает или снимает админа. Менять роли может админ. Единственный админ
+     * не может снять админку с себя без передачи прав другому.
+     *
+     * @param role "admin" или "member"
+     * @throws org.your.gossips.gossipsapp.exception.AccessDeniedException если actor не админ
+     * @throws org.your.gossips.gossipsapp.exception.LastAdminException если снимается роль с единственного админа
+     * @throws IllegalArgumentException если диалог не группа, роль невалидна или target не участник
+     */
+    void changeRole(String username, UUID conversationId, String target, String role);
 
     /**
      * Все диалоги пользователя, от новых к старым.

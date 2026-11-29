@@ -21,16 +21,16 @@ public abstract class PostgresIT {
 
     static final PostgreSQLContainer<?> POSTGRES = startPostgres();
 
-    private static PostgreSQLContainer<?> startPostgres() {
-        PostgreSQLContainer<?> container = new PostgreSQLContainer<>("postgres:17-alpine");
-        container.start();
-        return container;
-    }
-
     @DynamicPropertySource
     static void registerDatasource(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+    }
+
+    private static PostgreSQLContainer<?> startPostgres() {
+        PostgreSQLContainer<?> container = new PostgreSQLContainer<>("postgres:17-alpine");
+        container.start();
+        return container;
     }
 }

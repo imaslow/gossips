@@ -4,6 +4,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -17,6 +18,7 @@ import java.util.UUID;
  * попадает в каждую строку лога запроса, а gateway дополнительно пробрасывает его
  * во внутренние сервисы — так цепочка «gateway → security/app» связывается одним id.
  */
+@Slf4j
 public class RequestIdFilter extends OncePerRequestFilter {
 
     public static final String HEADER = "X-Request-Id";
@@ -39,6 +41,8 @@ public class RequestIdFilter extends OncePerRequestFilter {
             requestId = UUID.randomUUID().toString();
         }
         MDC.put(MDC_KEY, requestId);
+        // Точка входа запроса: по этой строке в debug-логах видна вся входящая нагрузка
+        log.debug("{} {} [requestId={}]", request.getMethod(), request.getRequestURI(), requestId);
         response.setHeader(HEADER, requestId);
         try {
             filterChain.doFilter(request, response);
