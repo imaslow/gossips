@@ -10,7 +10,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { api, ApiError } from "@/lib/api";
 import { avatarStyle } from "@/lib/avatar";
-import { ensureAndPublishKey } from "@/lib/keys";
+import { publishMyKey, syncMyKey } from "@/lib/keys";
 import { connectRealtime } from "@/lib/realtime";
 import type { Contact, Conversation, Message } from "@/lib/types";
 import { useAuth } from "@/hooks/use-auth";
@@ -55,6 +55,8 @@ export default function MessengerView() {
   const [newError, setNewError] = useState<string | null>(null);
   const [newPending, setNewPending] = useState(false);
   const [keyPending, setKeyPending] = useState(true);
+  /** На сервере ключ другого устройства — ждём решения пользователя (см. syncMyKey). */
+  const [keyConflict, setKeyConflict] = useState(false);
   const [live, setLive] = useState<LiveMessage | null>(null);
   const [realtimeError, setRealtimeError] = useState(false);
   const [tab, setTab] = useState<"chats" | "contacts">("chats");
@@ -152,14 +154,23 @@ export default function MessengerView() {
     return disconnect;
   }, [refresh]);
 
-  // Публикация identity-ключа при входе — без него нас не смогут шифровать
+  // Публикация identity-ключа при входе — без него нас не смогут шифровать.
+  // Ключ другого устройства на сервере молча не перезаписываем — показываем диалог.
   useEffect(() => {
     setKeyPending(true);
-    ensureAndPublishKey()
+    syncMyKey()
+      .then((status) => setKeyConflict(status === "conflict"))
       .catch(() => setLoadError("Не удалось опубликовать E2E-ключ"))
       .finally(() => setKeyPending(false));
     refresh();
   }, [refresh]);
+
+  /** Пользователь решил сделать этот браузер основным устройством — перезаписываем ключ. */
+  const resolveKeyConflict = () => {
+    publishMyKey()
+      .then(() => setKeyConflict(false))
+      .catch(() => setLoadError("Не удалось опубликовать E2E-ключ"));
+  };
 
   // Восстановление открытого чата после перезагрузки страницы
   useEffect(() => {
@@ -562,6 +573,27 @@ export default function MessengerView() {
               </div>
             </form>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Конфликт ключей: на сервере ключ другого устройства — перезапись только явным решением */}
+      <Dialog open={keyConflict} onOpenChange={setKeyConflict}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Ключ другого устройства</DialogTitle>
+            <DialogDescription>
+              На сервере уже опубликован ключ, принадлежащий другому браузеру или устройству. Если
+              сделать этот браузер основным, старое устройство перестанет расшифровывать новые
+              сообщения, а у собеседников появится предупреждение о смене ключа — им нужно будет
+              сверить safety number заново.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setKeyConflict(false)}>
+              Оставить старый
+            </Button>
+            <Button onClick={resolveKeyConflict}>Сделать этот браузер основным</Button>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

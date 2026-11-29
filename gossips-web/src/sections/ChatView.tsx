@@ -5,10 +5,10 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { api, ApiError } from "@/lib/api";
+import { api } from "@/lib/api";
 import { avatarStyle } from "@/lib/avatar";
 import { decryptMessage, encryptGroupMessage, encryptMessage, ensureIdentity } from "@/lib/crypto";
-import { fetchPeerKey } from "@/lib/keys";
+import { fetchPeerKey, isFingerprintChanged, rememberFingerprint } from "@/lib/keys";
 import type { Conversation, ConversationMember, Message, MessagesPage, PublicKeyInfo } from "@/lib/types";
 import type { LiveMessage } from "@/sections/MessengerView";
 import MembersDialog from "@/sections/MembersDialog";
@@ -73,6 +73,8 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const [nextBeforeId, setNextBeforeId] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [peerKey, setPeerKey] = useState<PublicKeyInfo | null | undefined>(undefined);
+  /** Пара: ключ собеседника сменился с момента последнего виденного нами. */
+  const [peerKeyChanged, setPeerKeyChanged] = useState(false);
   /** Группа: участники с отображаемыми именами (нужны и для шапки, и для подписей). */
   const [members, setMembers] = useState<ConversationMember[] | null>(null);
   /** Группа: публичные ключи участников (username → ключ). null — ещё грузим. */
@@ -122,33 +124,38 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   }, [conversation.id, decryptOne]);
 
   // Для группы тянем участников и их публичные ключи — без них не зашифровать
+  /** Свежие данные по ключам участников (без записи в state — для отправки). */
+  const fetchGroupKeys = useCallback(async () => {
+    const memberList = await api<ConversationMember[]>(`/api/conversations/${conversation.id}/members`);
+    myJoinedAtRef.current = memberList.find((m) => m.username === currentUsername)?.joinedAt ?? null;
+    const keys = new Map<string, PublicKeyInfo>();
+    const missing: string[] = [];
+    for (const member of memberList) {
+      const info = await fetchPeerKey(member.username).catch(() => null);
+      if (info) {
+        keys.set(member.username, info);
+      } else {
+        missing.push(member.displayName || member.username);
+      }
+    }
+    return { memberList, keys, missing };
+  }, [conversation.id, currentUsername]);
+
   const loadGroupKeys = useCallback(async () => {
     setMembers(null);
     setMemberKeys(null);
     setMissingKeys([]);
     myJoinedAtRef.current = null;
     try {
-      const memberList = await api<ConversationMember[]>(`/api/conversations/${conversation.id}/members`);
+      const { memberList, keys, missing } = await fetchGroupKeys();
       setMembers(memberList);
-      myJoinedAtRef.current =
-        memberList.find((m) => m.username === currentUsername)?.joinedAt ?? null;
-      const keys = new Map<string, PublicKeyInfo>();
-      const missing: string[] = [];
-      for (const member of memberList) {
-        const info = await fetchPeerKey(member.username).catch(() => null);
-        if (info) {
-          keys.set(member.username, info);
-        } else {
-          missing.push(member.displayName || member.username);
-        }
-      }
       setMemberKeys(keys);
       setMissingKeys(missing);
     } catch {
       setMemberKeys(new Map());
       setMissingKeys(["участники недоступны"]);
     }
-  }, [conversation.id, currentUsername]);
+  }, [fetchGroupKeys]);
 
   useEffect(() => {
     setError(null);
@@ -157,7 +164,14 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
       loadGroupKeys();
     } else {
       fetchPeerKey(conversation.peer ?? "")
-        .then(setPeerKey)
+        .then((info) => {
+          setPeerKey(info);
+          const peer = conversation.peer ?? "";
+          setPeerKeyChanged(info !== null && isFingerprintChanged(peer, info.fingerprint));
+          if (info) {
+            rememberFingerprint(peer, info.fingerprint);
+          }
+        })
         .catch(() => setPeerKey(null));
     }
     // Помечаем прочитанным при открытии
@@ -282,6 +296,35 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
 
   const ready = isGroup ? memberKeys !== null && missingKeys.length === 0 : !!peerKey;
 
+  /**
+   * Свежий публичный ключ собеседника прямо перед шифрованием: ключ мог смениться
+   * после открытия чата (вход собеседника с другого устройства), кэш состояния
+   * для шифрования недопустим.
+   */
+  const requireFreshPeerKey = async (): Promise<PublicKeyInfo> => {
+    const peer = conversation.peer ?? "";
+    const fresh = await fetchPeerKey(peer);
+    if (!fresh) {
+      throw new Error("Собеседник не опубликовал ключ — отправка невозможна");
+    }
+    setPeerKey(fresh);
+    setPeerKeyChanged(isFingerprintChanged(peer, fresh.fingerprint));
+    rememberFingerprint(peer, fresh.fingerprint);
+    return fresh;
+  };
+
+  /** Свежие ключи всех участников прямо перед шифрованием (группа). */
+  const requireFreshGroupKeys = async (): Promise<Map<string, PublicKeyInfo>> => {
+    const { memberList, keys, missing } = await fetchGroupKeys();
+    setMembers(memberList);
+    setMemberKeys(keys);
+    setMissingKeys(missing);
+    if (missing.length > 0) {
+      throw new Error("У некоторых участников нет опубликованных ключей");
+    }
+    return keys;
+  };
+
   const send = async () => {
     const text = draft.trim();
     if (!text || !ready || sending) {
@@ -291,16 +334,17 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     setError(null);
     try {
       const pair = await ensureIdentity();
-      // Группа: один сеансовый ключ, зашитый на публичный ключ каждого участника
+      // Группа: один сеансовый ключ, зашитый на публичный ключ каждого участника.
+      // Ключи перечитываем на каждой отправке — молча шифровать на устаревший нельзя.
       const content = isGroup
         ? await encryptGroupMessage(
-            [...(memberKeys ?? new Map<string, PublicKeyInfo>())].map(([username, info]) => ({
+            [...(await requireFreshGroupKeys())].map(([username, info]) => ({
               username,
               publicKey: info.publicKey,
             })),
             text,
           )
-        : await encryptMessage(pair, (peerKey as PublicKeyInfo).publicKey, text);
+        : await encryptMessage(pair, (await requireFreshPeerKey()).publicKey, text);
       const stored = await api<Message>(MESSAGES_BASE(conversation.id), {
         method: "POST",
         body: { content, encrypted: true },
@@ -312,7 +356,7 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
       setDraft("");
       onActivity();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Не удалось отправить сообщение");
+      setError(e instanceof Error ? e.message : "Не удалось отправить сообщение");
     } finally {
       setSending(false);
     }
@@ -375,6 +419,12 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
       </header>
 
       {/* Предупреждения */}
+      {!isGroup && peerKeyChanged && (
+        <div className="flex items-center gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-700 dark:text-amber-400">
+          <ShieldAlert className="size-4 shrink-0" aria-hidden />
+          Ключ собеседника изменился. Сверьте safety number, прежде чем доверять новому ключу.
+        </div>
+      )}
       {!isGroup && peerKey === null && (
         <div className="flex items-center gap-2 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
           <ShieldAlert className="size-4 shrink-0" aria-hidden />
