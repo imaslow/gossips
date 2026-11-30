@@ -12,13 +12,13 @@ spring:
       # Схема security по умолчанию: jOOQ рендерит запросы без схемы,
       # разрешаются через search_path.
       connection-init-sql: SET search_path TO security, public
-  liquibase:
-    change-log: classpath:db/changelog/db.changelog-master.xml
-    # Схема security (создаётся init-скриптом БД): дефолтная для объектов
-    # и отдельная для DATABASECHANGELOG/DATABASECHANGELOGLOCK — история
-    # миграций не смешивается с public.
+  flyway:
+    enabled: true
+    # Схема security: история миграций и search_path наката
+    # (неуточнённые CREATE TABLE из скриптов лягут в security).
+    # Список schemas намеренно не задаём: иначе public тоже попадёт под
+    # управление Flyway. Схему Flyway создаёт сам при старте.
     default-schema: security
-    liquibase-schema: security
 
 gossips:
   security:

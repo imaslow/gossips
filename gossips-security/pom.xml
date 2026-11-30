@@ -27,7 +27,7 @@
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
 
-        <!-- PostgreSQL + jOOQ + Liquibase -->
+        <!-- PostgreSQL + jOOQ + Flyway -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-jooq</artifactId>
@@ -39,7 +39,11 @@
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-liquibase</artifactId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
         </dependency>
 
         <dependency>
@@ -99,56 +103,6 @@
                 </executions>
             </plugin>
             <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-antrun-plugin</artifactId>
-                <executions>
-                    <!-- Liquibase 5 офлайн всегда пишет историю в databasechangelog.csv в cwd
-                         (параметр changeLogHistoryFile убрали) — удаляем её перед каждым прогоном,
-                         иначе правка чейнджсета даст ошибку несовпадения контрольных сумм -->
-                    <execution>
-                        <id>clean-liquibase-offline-history</id>
-                        <phase>generate-sources</phase>
-                        <goals>
-                            <goal>run</goal>
-                        </goals>
-                        <configuration>
-                            <target>
-                                <delete file="${maven.multiModuleProjectDirectory}/databasechangelog.csv" quiet="true"/>
-                                <delete file="${project.basedir}/databasechangelog.csv" quiet="true"/>
-                            </target>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-            <plugin>
-                <groupId>org.liquibase</groupId>
-                <artifactId>liquibase-maven-plugin</artifactId>
-                <version>${liquibase.version}</version>
-                <executions>
-                    <!-- Liquibase 5 не умеет в jooq-meta-extensions (поддержку убрали),
-                         поэтому чейнджлог сначала превращаем в SQL для jOOQ codegen -->
-                    <execution>
-                        <id>generate-ddl-for-jooq</id>
-                        <phase>generate-sources</phase>
-                        <goals>
-                            <goal>updateSQL</goal>
-                        </goals>
-                        <configuration>
-                            <changeLogFile>src/main/resources/db/changelog/db.changelog-master.xml</changeLogFile>
-                            <url>offline:postgresql</url>
-                            <migrationSqlOutputFile>${project.build.directory}/generated-resources/liquibase/schema.sql</migrationSqlOutputFile>
-                        </configuration>
-                    </execution>
-                </executions>
-                <dependencies>
-                    <dependency>
-                        <groupId>org.yaml</groupId>
-                        <artifactId>snakeyaml</artifactId>
-                        <version>2.6</version>
-                    </dependency>
-                </dependencies>
-            </plugin>
-            <plugin>
                 <groupId>org.jooq</groupId>
                 <artifactId>jooq-codegen-maven</artifactId>
                 <version>${jooq.version}</version>
@@ -161,14 +115,17 @@
                         </goals>
                         <configuration>
                             <generator>
-                                <!-- Код генерируется из SQL, который Liquibase разворачивает офлайн,
-                                     живая БД на этапе сборки не нужна -->
+                                <!-- Код генерируется из Flyway-миграций, живая БД на этапе сборки не нужна -->
                                 <database>
                                     <name>org.jooq.meta.extensions.ddl.DDLDatabase</name>
                                     <properties>
                                         <property>
                                             <key>scripts</key>
-                                            <value>${project.build.directory}/generated-resources/liquibase/schema.sql</value>
+                                            <value>${project.basedir}/src/main/resources/db/migration</value>
+                                        </property>
+                                        <property>
+                                            <key>sort</key>
+                                            <value>flyway</value>
                                         </property>
                                     </properties>
                                     <includes>.*</includes>
