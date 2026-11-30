@@ -7,9 +7,14 @@ import org.your.gossips.common.dto.DeviceKeyBundle;
 import org.your.gossips.common.dto.DeviceKeyInfo;
 import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.KeyVerifyRequest;
+import org.your.gossips.common.dto.PrekeyInfo;
+import org.your.gossips.common.dto.PrekeyPublishResult;
+import org.your.gossips.common.dto.SignedPrekey;
 import org.your.gossips.common.dto.VerificationInfo;
+import org.your.gossips.common.dto.X3dhBundle;
 import org.your.gossips.gossipsapp.adapter.out.model.StoredDevice;
 import org.your.gossips.gossipsapp.adapter.out.model.StoredKeyVerification;
+import org.your.gossips.gossipsapp.adapter.out.model.StoredPrekey;
 import org.your.gossips.gossipsapp.adapter.out.persistence.KeyPersistence;
 import org.your.gossips.gossipsapp.exception.KeyNotFoundException;
 import org.your.gossips.gossipsapp.mapper.KeyMapper;
@@ -29,10 +34,19 @@ public class KeyServiceImpl implements KeyService {
 
     @Override
     public DeviceKeyInfo publishDevice(String username, UUID deviceId, DeviceKeyUpsertRequest request) {
+        // Смена ключа устройства (новая эпоха браузера) делает мёртвым старый пул
+        // prekeys: их приватники жили в стёртом хранилище устройства. Чистим сразу —
+        // иначе сервер будет выдавать ключи, расшифровка на которых заведомо падает.
+        keyPersistence.findDevice(username, deviceId)
+                .filter(existing -> !existing.fingerprint().equals(request.getFingerprint()))
+                .ifPresent(existing -> keyPersistence.deletePrekeys(username, deviceId));
         StoredDevice stored = keyPersistence.upsert(new StoredDevice(
                 username,
                 deviceId,
                 request.getPublicKey(),
+                request.getSigningPublicKey(),
+                request.getSignedPrekey(),
+                request.getPrekeySignature(),
                 request.getFingerprint(),
                 request.getLabel(),
                 OffsetDateTime.now(),
@@ -89,6 +103,43 @@ public class KeyServiceImpl implements KeyService {
     public void unverify(String caller, String username, UUID deviceId) {
         keyPersistence.deleteVerification(caller, username, deviceId);
         log.debug("Верификация ключа устройства снята: caller='{}', owner='{}', deviceId={}", caller, username, deviceId);
+    }
+
+    @Override
+    public PrekeyPublishResult publishPrekeys(String username, UUID deviceId, List<PrekeyInfo> prekeys) {
+        // Prekeys принимаем только от существующего устройства — иначе пул повисает мёртвым грузом
+        requireDevice(username, deviceId);
+        List<StoredPrekey> stored = prekeys.stream()
+                .map(prekey -> new StoredPrekey(username, deviceId, prekey.getKeyId(),
+                        prekey.getPublicKey(), OffsetDateTime.now()))
+                .toList();
+        keyPersistence.insertPrekeys(username, deviceId, stored);
+        int remaining = keyPersistence.countPrekeys(username, deviceId);
+        log.debug("Опубликованы одноразовые prekeys: '{}' (deviceId={}, добавлено={}, остаток={})",
+                username, deviceId, prekeys.size(), remaining);
+        PrekeyPublishResult result = new PrekeyPublishResult();
+        result.setRemaining(remaining);
+        return result;
+    }
+
+    @Override
+    public X3dhBundle getX3dhBundle(String username, UUID deviceId) {
+        StoredDevice device = requireDevice(username, deviceId);
+        // Одноразовый prekey выдаётся и удаляется этим же запросом
+        StoredPrekey oneTime = keyPersistence.consumePrekey(username, deviceId).orElse(null);
+        X3dhBundle bundle = keyMapper.toX3dhBundle(device);
+        if (device.signedPrekey() != null && device.prekeySignature() != null) {
+            SignedPrekey signedPrekey = new SignedPrekey();
+            signedPrekey.setPublicKey(device.signedPrekey());
+            signedPrekey.setSignature(device.prekeySignature());
+            bundle.setSignedPrekey(signedPrekey);
+        }
+        if (oneTime != null) {
+            bundle.setOneTimePrekey(keyMapper.toOneTimePrekey(oneTime));
+        }
+        log.debug("X3DH-бандл выдан: owner='{}', deviceId={}, oneTimePrekey={}",
+                username, deviceId, oneTime != null);
+        return bundle;
     }
 
     /** Устройства пользователя; при отсутствии — KeyNotFoundException (404). */

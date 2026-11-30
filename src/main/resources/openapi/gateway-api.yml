@@ -648,6 +648,85 @@ paths:
         '503':
           description: App service unavailable
 
+  /api/keys/me/devices/{deviceId}/prekeys:
+    post:
+      tags:
+        - GatewayAuth
+      summary: Publish one-time prekeys
+      description: Uploads a batch of one-time X3DH prekeys for the caller's device
+      operationId: gatewayPublishMyPrekeys
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrekeyPublishRequest'
+      responses:
+        '200':
+          description: Prekeys stored; remaining pool size returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrekeyPublishResult'
+        '401':
+          description: Invalid or missing token
+        '503':
+          description: App service unavailable
+
+  /api/keys/{username}/devices/{deviceId}/x3dh:
+    get:
+      tags:
+        - GatewayAuth
+      summary: Get X3DH bundle for a peer device
+      description: X3DH key material of the device; the one-time prekey is consumed by this request
+      operationId: gatewayGetX3dhBundle
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 64
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: X3DH bundle (one-time prekey consumed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/X3dhBundle'
+        '401':
+          description: Invalid or missing token
+        '404':
+          description: Device not found
+        '503':
+          description: App service unavailable
+
   /api/keys/{username}:
     get:
       tags:
@@ -968,11 +1047,25 @@ components:
           example: 9b2e...-...
         publicKey:
           type: string
-          description: Device identity public key (base64)
-          example: MCowBQYDK2VuAyEA...
+          description: Device identity public key, ECDH P-256 (base64)
+          example: BCz10mLzR8TxGCN5...
+        signingPublicKey:
+          type: string
+          description: Device signing public key, ECDSA P-256 — verifies signed prekey authenticity (X3DH)
+          example: BCz10mLzR8TxGCN5...
+        signedPrekey:
+          type: string
+          nullable: true
+          description: Medium-term signed prekey, ECDH P-256 (base64); null until X3DH publishing is rolled out
+          example: BCz10mLzR8TxGCN5...
+        prekeySignature:
+          type: string
+          nullable: true
+          description: ECDSA signature of the signed prekey by the device's signing key (base64)
+          example: MEYCIQ...
         fingerprint:
           type: string
-          description: Key fingerprint (sha256, base64url) — basis of the safety number
+          description: Safety-number fingerprint (sha256 over identity + signing public keys, base64url) — basis of the safety number
           example: dB2fq81kOBo
         label:
           type: string
@@ -998,25 +1091,120 @@ components:
       type: object
       required:
         - publicKey
+        - signingPublicKey
+        - signedPrekey
+        - prekeySignature
         - fingerprint
       properties:
         publicKey:
           type: string
           minLength: 32
           maxLength: 1024
-          description: Device identity public key (base64)
-          example: MCowBQYDK2VuAyEA...
+          description: Device identity public key, ECDH P-256 (base64)
+          example: BCz10mLzR8TxGCN5...
+        signingPublicKey:
+          type: string
+          minLength: 32
+          maxLength: 1024
+          description: Device signing public key, ECDSA P-256 (base64)
+          example: BCz10mLzR8TxGCN5...
+        signedPrekey:
+          type: string
+          minLength: 32
+          maxLength: 1024
+          description: Medium-term signed prekey, ECDH P-256 (base64)
+          example: BCz10mLzR8TxGCN5...
+        prekeySignature:
+          type: string
+          minLength: 32
+          maxLength: 1024
+          description: ECDSA signature of the signed prekey (base64)
+          example: MEYCIQ...
         fingerprint:
           type: string
           minLength: 8
           maxLength: 64
-          description: Key fingerprint (sha256, base64url) — computed on client
+          description: Safety-number fingerprint (sha256 over identity + signing public keys, base64url) — computed on client
           example: dB2fq81kOBo
         label:
           type: string
           maxLength: 64
           description: Optional human-readable device label
           example: Рабочий ноутбук
+
+    PrekeyPublishRequest:
+      type: object
+      required:
+        - prekeys
+      properties:
+        prekeys:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/PrekeyInfo'
+
+    PrekeyInfo:
+      type: object
+      required:
+        - keyId
+        - publicKey
+      properties:
+        keyId:
+          type: string
+          format: uuid
+        publicKey:
+          type: string
+          minLength: 32
+          maxLength: 1024
+
+    PrekeyPublishResult:
+      type: object
+      properties:
+        remaining:
+          type: integer
+
+    X3dhBundle:
+      type: object
+      properties:
+        username:
+          type: string
+        deviceId:
+          type: string
+          format: uuid
+        identityKey:
+          type: string
+        signingKey:
+          type: string
+        signedPrekey:
+          $ref: '#/components/schemas/SignedPrekey'
+        oneTimePrekey:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/OneTimePrekey'
+
+    SignedPrekey:
+      type: object
+      required:
+        - publicKey
+        - signature
+      properties:
+        publicKey:
+          type: string
+        signature:
+          type: string
+
+    OneTimePrekey:
+      type: object
+      required:
+        - keyId
+        - publicKey
+      properties:
+        keyId:
+          type: string
+          format: uuid
+        publicKey:
+          type: string
 
     KeyVerifyRequest:
       type: object

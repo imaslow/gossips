@@ -512,6 +512,75 @@ paths:
         '204':
           description: Device revoked (or was not present)
 
+  /api/keys/me/devices/{deviceId}/prekeys:
+    post:
+      tags:
+        - Keys
+      summary: Publish one-time prekeys
+      description: Uploads a batch of one-time X3DH prekeys for the caller's device. Each prekey is handed out to exactly one sender and deleted on fetch — the client should top up the pool on login when it runs low.
+      operationId: publishMyPrekeys
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrekeyPublishRequest'
+      responses:
+        '200':
+          description: Prekeys stored; remaining pool size returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrekeyPublishResult'
+
+  /api/keys/{username}/devices/{deviceId}/x3dh:
+    get:
+      tags:
+        - Keys
+      summary: Get X3DH bundle for a peer device
+      description: Key material a sender needs for X3DH with the given device — identity key, signing key, signed prekey with its signature, and one consumed one-time prekey (null when the pool is empty; X3DH falls back to 3-DH). The one-time prekey is deleted on fetch and can never be served twice.
+      operationId: getX3dhBundle
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 64
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: X3DH bundle (one-time prekey consumed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/X3dhBundle'
+        '404':
+          description: Device not found
+
   /api/keys/{username}:
     get:
       tags:
@@ -774,11 +843,25 @@ components:
           example: 9b2e...-...
         publicKey:
           type: string
-          description: Device identity public key (base64)
-          example: MCowBQYDK2VuAyEA...
+          description: Device identity public key, ECDH P-256 (base64)
+          example: BCz10mLzR8TxGCN5...
+        signingPublicKey:
+          type: string
+          description: Device signing public key, ECDSA P-256 — verifies signed prekey authenticity (X3DH)
+          example: BCz10mLzR8TxGCN5...
+        signedPrekey:
+          type: string
+          nullable: true
+          description: Medium-term signed prekey, ECDH P-256 (base64); null until X3DH publishing is rolled out
+          example: BCz10mLzR8TxGCN5...
+        prekeySignature:
+          type: string
+          nullable: true
+          description: ECDSA signature of the signed prekey by the device's signing key (base64)
+          example: MEYCIQ...
         fingerprint:
           type: string
-          description: Key fingerprint (sha256, base64url) — basis of the safety number
+          description: Safety-number fingerprint (sha256 over identity + signing public keys, base64url) — basis of the safety number
           example: dB2fq81kOBo
         label:
           type: string
@@ -805,19 +888,40 @@ components:
       type: object
       required:
         - publicKey
+        - signingPublicKey
+        - signedPrekey
+        - prekeySignature
         - fingerprint
       properties:
         publicKey:
           type: string
           minLength: 32
           maxLength: 1024
-          description: Device identity public key (base64)
-          example: MCowBQYDK2VuAyEA...
+          description: Device identity public key, ECDH P-256 (base64)
+          example: BCz10mLzR8TxGCN5...
+        signingPublicKey:
+          type: string
+          minLength: 32
+          maxLength: 1024
+          description: Device signing public key, ECDSA P-256 (base64)
+          example: BCz10mLzR8TxGCN5...
+        signedPrekey:
+          type: string
+          minLength: 32
+          maxLength: 1024
+          description: Medium-term signed prekey, ECDH P-256 (base64)
+          example: BCz10mLzR8TxGCN5...
+        prekeySignature:
+          type: string
+          minLength: 32
+          maxLength: 1024
+          description: ECDSA signature of the signed prekey (base64)
+          example: MEYCIQ...
         fingerprint:
           type: string
           minLength: 8
           maxLength: 64
-          description: Key fingerprint (sha256, base64url) — computed on client
+          description: Safety-number fingerprint (sha256 over identity + signing public keys, base64url) — computed on client
           example: dB2fq81kOBo
         label:
           type: string
@@ -825,6 +929,98 @@ components:
           description: Optional human-readable device label
           example: Рабочий ноутбук
       description: Device key publication request
+
+    PrekeyPublishRequest:
+      type: object
+      required:
+        - prekeys
+      properties:
+        prekeys:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/PrekeyInfo'
+      description: Batch of one-time X3DH prekeys to publish for a device
+
+    PrekeyInfo:
+      type: object
+      required:
+        - keyId
+        - publicKey
+      properties:
+        keyId:
+          type: string
+          format: uuid
+          description: Client-generated prekey identifier
+        publicKey:
+          type: string
+          minLength: 32
+          maxLength: 1024
+          description: One-time prekey public key, ECDH P-256 (base64)
+      description: One-time X3DH prekey (handed out once, deleted on fetch)
+
+    PrekeyPublishResult:
+      type: object
+      properties:
+        remaining:
+          type: integer
+          description: One-time prekeys left in the device pool after this upload
+          example: 42
+      description: Result of a prekey upload
+
+    X3dhBundle:
+      type: object
+      properties:
+        username:
+          type: string
+          description: Device owner
+        deviceId:
+          type: string
+          format: uuid
+          description: Target device
+        identityKey:
+          type: string
+          description: Device identity public key, ECDH P-256 (base64)
+        signingKey:
+          type: string
+          description: Device signing public key, ECDSA P-256 (base64)
+        signedPrekey:
+          $ref: '#/components/schemas/SignedPrekey'
+        oneTimePrekey:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/OneTimePrekey'
+      description: X3DH key material of a peer device; the one-time prekey is consumed by this very request
+
+    SignedPrekey:
+      type: object
+      required:
+        - publicKey
+        - signature
+      properties:
+        publicKey:
+          type: string
+          description: Medium-term prekey, ECDH P-256 (base64)
+        signature:
+          type: string
+          description: ECDSA signature of the prekey by the device signing key (base64)
+      description: Device's signed medium-term prekey
+
+    OneTimePrekey:
+      type: object
+      required:
+        - keyId
+        - publicKey
+      properties:
+        keyId:
+          type: string
+          format: uuid
+          description: Prekey identifier (consumed with this fetch)
+        publicKey:
+          type: string
+          description: One-time prekey public key, ECDH P-256 (base64)
+      description: Consumed one-time prekey (absent when the pool is empty — X3DH falls back to 3-DH)
 
     KeyVerifyRequest:
       type: object

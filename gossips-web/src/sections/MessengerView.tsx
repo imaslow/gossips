@@ -173,7 +173,10 @@ export default function MessengerView() {
 
   /** Пользователь решил сделать этот браузер основным устройством — перезаписываем ключ. */
   const resolveKeyConflict = () => {
-    publishMyKey()
+    // Принудительно пополняем пул prekeys: прежний пул опубликован старой эпохой
+    // ключа, сервер его при перезаписи аннулирует, а локальные приватники
+    // стёртого хранилища недоступны.
+    publishMyKey({ forcePrekeys: true })
       .then(() => setKeyConflict(false))
       .catch(() => setLoadError("Не удалось опубликовать E2E-ключ"));
   };

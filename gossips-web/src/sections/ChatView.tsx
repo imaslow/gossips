@@ -7,9 +7,11 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { api } from "@/lib/api";
 import { avatarStyle } from "@/lib/avatar";
-import { decryptMessage, encryptGroupMessage, encryptMessage, ensureIdentity } from "@/lib/crypto";
+import { ensureKeyMaterial, exportPublicKeyBase64, identityKeyHash } from "@/lib/crypto";
+import type { X3dhPeerDevice } from "@/lib/crypto";
+import { decryptMessage, encryptGroupMessage, encryptPersonalMessage, hasSession, isGroupKeyDelivered, rotateGroupSenderKey, type PersonalRecipient } from "@/lib/e2e";
 import { myDeviceId } from "@/lib/device";
-import { fetchPeerBundle, isFingerprintChanged, rememberFingerprint, requireMyDevices } from "@/lib/keys";
+import { fetchPeerBundle, fetchX3dhBundle, isFingerprintChanged, rememberFingerprint, requireMyDevices } from "@/lib/keys";
 import type { Conversation, ConversationMember, DeviceKeyBundle, DeviceKeyInfo, Message, MessagesPage } from "@/lib/types";
 import type { LiveMessage } from "@/sections/MessengerView";
 import MembersDialog from "@/sections/MembersDialog";
@@ -108,10 +110,12 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
           // расшифровка заведомо не удалась бы, показываем понятную заглушку-разметку границы
           isGroupRef.current && myJoinedAtRef.current && message.timestamp < myJoinedAtRef.current
           ? "🔒 Сообщение зашифровано до вашего вступления в группу"
-          : await decryptMessage(await ensureIdentity(deviceId), message.content, {
+          : await decryptMessage(await ensureKeyMaterial(deviceId), message.content, {
               isOwn: message.username === currentUsername,
               username: currentUsername,
+              senderUsername: message.username,
               deviceId,
+              groupId: isGroupRef.current ? conversation.id : undefined,
             }).catch(() => "⚠ Не удалось расшифровать")
         : message.content,
     }),
@@ -132,6 +136,15 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const fetchGroupKeys = useCallback(async () => {
     const memberList = await api<ConversationMember[]>(`/api/conversations/${conversation.id}/members`);
     myJoinedAtRef.current = memberList.find((m) => m.username === currentUsername)?.joinedAt ?? null;
+    // Смена состава группы (вступление/выход/смена роли) — повод ротировать sender key:
+    // иначе новый участник не сможет прочитать хвост цепочки, а бывший — прочитает новый.
+    const membersKey = memberList.map((m) => `${m.username}:${m.role}`).sort().join("|");
+    const membersStorageKey = `gossips.grp.${conversation.id}.members`;
+    const prevMembersKey = localStorage.getItem(membersStorageKey);
+    if (prevMembersKey !== null && prevMembersKey !== membersKey) {
+      await rotateGroupSenderKey(conversation.id);
+    }
+    localStorage.setItem(membersStorageKey, membersKey);
     const keys = new Map<string, DeviceKeyInfo[]>();
     const missing: string[] = [];
     for (const member of memberList) {
@@ -319,8 +332,12 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     return fresh;
   };
 
-  /** Свежие связки всех участников прямо перед шифрованием (группа). */
-  const requireFreshGroupKeys = async (): Promise<Map<string, DeviceKeyInfo[]>> => {
+  /**
+   * Получатели группового сообщения (v=6, sender keys): состав из свежих связок
+   * участников. Бандл X3DH тянем только для устройств, которым текущий sender key
+   * ещё не доставлен — остальные возьмут корень из dist прежних сообщений.
+   */
+  const buildGroupMembers = async () => {
     const { memberList, keys, missing } = await fetchGroupKeys();
     setMembers(memberList);
     setMemberKeys(keys);
@@ -328,8 +345,60 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     if (missing.length > 0) {
       throw new Error("У некоторых участников нет опубликованных ключей");
     }
-    return keys;
+    return Promise.all(
+      [...keys].map(async ([username, devices]) => ({
+        username,
+        devices: await Promise.all(
+          devices.map(async (device) => ({
+            deviceId: device.deviceId,
+            bundle: (await isGroupKeyDelivered(conversation.id, device.deviceId))
+              ? undefined
+              : bundleToPeerDevice(await fetchX3dhBundle(username, device.deviceId)),
+          })),
+        ),
+      })),
+    );
   };
+
+  /**
+   * Получатели личного сообщения (v=5): все устройства собеседника и вся своя
+   * связка. Бандл X3DH тянем только для устройств без ratchet-сессии — сессия
+   * есть, значит ключи цепочки уже согласованы и prekey не нужен.
+   */
+  const buildPersonalRecipients = async (
+    material: Awaited<ReturnType<typeof ensureKeyMaterial>>,
+    peer: string,
+    me: string,
+  ): Promise<PersonalRecipient[]> => {
+    const myHash = await identityKeyHash(await exportPublicKeyBase64(material.identity));
+    const candidates = [
+      ...(await requireFreshPeerBundle()).devices.map((d) => ({ username: peer, device: d })),
+      ...(await requireMyDevices()).map((d) => ({ username: me, device: d })),
+    ];
+    return Promise.all(
+      candidates.map(async ({ username, device }) => ({
+        username,
+        deviceId: device.deviceId,
+        bundle: (await hasSession(username, device.deviceId, myHash))
+          ? undefined
+          : bundleToPeerDevice(await fetchX3dhBundle(username, device.deviceId)),
+      })),
+    );
+  };
+
+  /** X3DH-бандл с сервера → материал пира для lib/e2e. */
+  const bundleToPeerDevice = (bundle: {
+    deviceId: string;
+    identityKey: string;
+    signedPrekey: { publicKey: string };
+    oneTimePrekey: { keyId: string; publicKey: string } | null;
+  }): X3dhPeerDevice => ({
+    deviceId: bundle.deviceId,
+    identityKey: bundle.identityKey,
+    signedPrekeyPublicKey: bundle.signedPrekey.publicKey,
+    oneTimePrekeyPublicKey: bundle.oneTimePrekey?.publicKey,
+    oneTimePrekeyId: bundle.oneTimePrekey?.keyId,
+  });
 
   const send = async () => {
     const text = draft.trim();
@@ -339,21 +408,21 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     setSending(true);
     setError(null);
     try {
-      // Личный диалог (v=3): копия под каждое устройство собеседника и под каждое своё —
-      // связки перечитываем на каждой отправке, молча шифровать на устаревший состав нельзя.
+      // Личное (v=5, ratchet) / групповое (v=6, sender keys). Связки перечитываем
+      // на каждой отправке: молча шифровать на устаревший состав или prekey нельзя.
+      const material = await ensureKeyMaterial(deviceId);
       const content = isGroup
         ? await encryptGroupMessage(
-            [...(await requireFreshGroupKeys())].map(([username, devices]) => ({
-              username,
-              devices: devices.map((d) => ({ deviceId: d.deviceId, publicKey: d.publicKey })),
-            })),
+            material,
+            deviceId,
+            conversation.id,
+            await buildGroupMembers(),
             text,
           )
-        : await encryptMessage(
-            [
-              ...(await requireFreshPeerBundle()).devices,
-              ...(await requireMyDevices()),
-            ].map((d) => ({ deviceId: d.deviceId, publicKey: d.publicKey })),
+        : await encryptPersonalMessage(
+            material,
+            deviceId,
+            await buildPersonalRecipients(material, conversation.peer ?? "", currentUsername),
             text,
           );
       const stored = await api<Message>(MESSAGES_BASE(conversation.id), {

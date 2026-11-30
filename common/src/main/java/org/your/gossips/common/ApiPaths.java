@@ -53,7 +53,9 @@ public final class ApiPaths {
         public static final String ME = BASE + "/me";
         public static final String USER = BASE + USERNAME_VAR;
         public static final String MY_DEVICE = ME + "/devices/{deviceId}";
+        public static final String MY_DEVICE_PREKEYS = MY_DEVICE + "/prekeys";
         public static final String DEVICE_VERIFY = USER + "/devices/{deviceId}/verify";
+        public static final String DEVICE_X3DH = USER + "/devices/{deviceId}/x3dh";
 
         /** Запрещающий конструктор — класс-хелдер констант путей. */
         private Keys() {

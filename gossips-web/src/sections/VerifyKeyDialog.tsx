@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ensureIdentity, fingerprintOf, formatFingerprint } from "@/lib/crypto";
+import { ensureKeyMaterial, fingerprintOf, formatFingerprint } from "@/lib/crypto";
 import { myDeviceId } from "@/lib/device";
 import { unverifyPeerKey, verifyPeerKey } from "@/lib/keys";
 import type { DeviceKeyBundle, DeviceKeyInfo } from "@/lib/types";
@@ -35,7 +35,7 @@ export default function VerifyKeyDialog({ open, onOpenChange, peer, peerTitle, p
       return;
     }
     setError(null);
-    ensureIdentity(myDeviceId())
+    ensureKeyMaterial(myDeviceId())
       .then(fingerprintOf)
       .then(setMyFingerprint)
       .catch(() => setMyFingerprint(null));

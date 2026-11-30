@@ -4,7 +4,10 @@ import org.your.gossips.common.dto.DeviceKeyBundle;
 import org.your.gossips.common.dto.DeviceKeyInfo;
 import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.KeyVerifyRequest;
+import org.your.gossips.common.dto.PrekeyPublishRequest;
+import org.your.gossips.common.dto.PrekeyPublishResult;
 import org.your.gossips.common.dto.VerificationInfo;
+import org.your.gossips.common.dto.X3dhBundle;
 
 import java.util.UUID;
 
@@ -24,4 +27,8 @@ public interface KeyService {
     VerificationInfo verify(String caller, String username, UUID deviceId, KeyVerifyRequest request);
 
     void unverify(String caller, String username, UUID deviceId);
+
+    PrekeyPublishResult publishPrekeys(String username, UUID deviceId, PrekeyPublishRequest request);
+
+    X3dhBundle getX3dhBundle(String caller, String username, UUID deviceId);
 }

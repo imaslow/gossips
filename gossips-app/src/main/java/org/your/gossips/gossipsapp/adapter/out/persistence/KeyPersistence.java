@@ -2,6 +2,7 @@ package org.your.gossips.gossipsapp.adapter.out.persistence;
 
 import org.your.gossips.gossipsapp.adapter.out.model.StoredDevice;
 import org.your.gossips.gossipsapp.adapter.out.model.StoredKeyVerification;
+import org.your.gossips.gossipsapp.adapter.out.model.StoredPrekey;
 
 import java.util.List;
 import java.util.Optional;
@@ -41,6 +42,29 @@ public interface KeyPersistence {
      */
     Optional<StoredKeyVerification> findVerification(
             String verifierUsername, String verifiedUsername, UUID deviceId);
+
+    /**
+     * Сколько одноразовых prekeys осталось в пуле устройства.
+     */
+    int countPrekeys(String username, UUID deviceId);
+
+    /**
+     * Добавляет пачку одноразовых prekeys в пул устройства.
+     */
+    void insertPrekeys(String username, UUID deviceId, List<StoredPrekey> prekeys);
+
+    /**
+     * Выдаёт и УДАЛЯЕТ один одноразовый prekey пула устройства.
+     * Пусто — пул исчерпан (X3DH падает в 3-DH без одноразового ключа).
+     */
+    Optional<StoredPrekey> consumePrekey(String username, UUID deviceId);
+
+    /**
+     * Очищает пул одноразовых prekeys устройства. Вызывается при смене ключа
+     * устройства: приватники старого пула жили в браузере старой эпохи ключа,
+     * их выдача давала бы расшифровку, заведомо падающую на получателе.
+     */
+    void deletePrekeys(String username, UUID deviceId);
 
     /**
      * Сохраняет (создаёт или заменяет) верификацию ключа устройства.

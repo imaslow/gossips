@@ -4,8 +4,12 @@ import org.your.gossips.common.dto.DeviceKeyBundle;
 import org.your.gossips.common.dto.DeviceKeyInfo;
 import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.KeyVerifyRequest;
+import org.your.gossips.common.dto.PrekeyInfo;
+import org.your.gossips.common.dto.PrekeyPublishResult;
 import org.your.gossips.common.dto.VerificationInfo;
+import org.your.gossips.common.dto.X3dhBundle;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -54,4 +58,20 @@ public interface KeyService {
      * Удаляет верификацию ключа устройства. Идемпотентно.
      */
     void unverify(String caller, String username, UUID deviceId);
+
+    /**
+     * Публикует пачку одноразовых prekeys устройства; возвращает остаток пула.
+     *
+     * @throws org.your.gossips.gossipsapp.exception.KeyNotFoundException если устройства не существует
+     */
+    PrekeyPublishResult publishPrekeys(String username, UUID deviceId, List<PrekeyInfo> prekeys);
+
+    /**
+     * X3DH-бандл устройства собеседника: identity/подписывающий ключи, подписанный
+     * prekey и один одноразовый prekey (выданный и удалённый этим запросом;
+     * null — пул пуст, X3DH без одноразового ключа).
+     *
+     * @throws org.your.gossips.gossipsapp.exception.KeyNotFoundException если устройства не существует
+     */
+    X3dhBundle getX3dhBundle(String username, UUID deviceId);
 }

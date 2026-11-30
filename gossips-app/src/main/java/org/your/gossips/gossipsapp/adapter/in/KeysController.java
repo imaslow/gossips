@@ -7,7 +7,10 @@ import org.your.gossips.common.dto.DeviceKeyBundle;
 import org.your.gossips.common.dto.DeviceKeyInfo;
 import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.KeyVerifyRequest;
+import org.your.gossips.common.dto.PrekeyPublishRequest;
+import org.your.gossips.common.dto.PrekeyPublishResult;
 import org.your.gossips.common.dto.VerificationInfo;
+import org.your.gossips.common.dto.X3dhBundle;
 import org.your.gossips.gossipsapp.api.KeysApi;
 import org.your.gossips.gossipsapp.service.KeyService;
 
@@ -51,5 +54,17 @@ public class KeysController implements KeysApi {
     public ResponseEntity<Void> unverifyUserDeviceKey(String xUsername, String username, UUID deviceId) {
         keyService.unverify(xUsername, username, deviceId);
         return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<PrekeyPublishResult> publishMyPrekeys(
+            String xUsername, UUID deviceId, PrekeyPublishRequest prekeyPublishRequest) {
+        return ResponseEntity.ok(
+                keyService.publishPrekeys(xUsername, deviceId, prekeyPublishRequest.getPrekeys()));
+    }
+
+    @Override
+    public ResponseEntity<X3dhBundle> getX3dhBundle(String xUsername, String username, UUID deviceId) {
+        return ResponseEntity.ok(keyService.getX3dhBundle(username, deviceId));
     }
 }

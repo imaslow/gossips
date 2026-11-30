@@ -22,6 +22,9 @@ import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.RefreshTokenRequest;
 import org.your.gossips.common.dto.VerificationInfo;
 import org.your.gossips.common.dto.KeyVerifyRequest;
+import org.your.gossips.common.dto.PrekeyPublishRequest;
+import org.your.gossips.common.dto.PrekeyPublishResult;
+import org.your.gossips.common.dto.X3dhBundle;
 import org.your.gossips.common.dto.UserCredentials;
 import org.your.gossips.gossipsgateway.api.GatewayAuthApi;
 import org.your.gossips.gossipsgateway.service.AccessService;
@@ -177,6 +180,19 @@ public class GatewayController implements GatewayAuthApi {
     public ResponseEntity<Void> gatewayUnverifyUserDeviceKey(String username, UUID deviceId, String authorization) {
         keyService.unverify(accessService.requireUsername(authorization), username, deviceId);
         return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<PrekeyPublishResult> gatewayPublishMyPrekeys(
+            UUID deviceId, PrekeyPublishRequest prekeyPublishRequest, String authorization) {
+        return ResponseEntity.ok(keyService.publishPrekeys(
+                accessService.requireUsername(authorization), deviceId, prekeyPublishRequest));
+    }
+
+    @Override
+    public ResponseEntity<X3dhBundle> gatewayGetX3dhBundle(String username, UUID deviceId, String authorization) {
+        return ResponseEntity.ok(keyService.getX3dhBundle(
+                accessService.requireUsername(authorization), username, deviceId));
     }
 
     @Override

@@ -23,6 +23,9 @@ import org.your.gossips.common.dto.DeviceKeyInfo;
 import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.VerificationInfo;
 import org.your.gossips.common.dto.KeyVerifyRequest;
+import org.your.gossips.common.dto.PrekeyPublishRequest;
+import org.your.gossips.common.dto.PrekeyPublishResult;
+import org.your.gossips.common.dto.X3dhBundle;
 import org.your.gossips.gossipsgateway.common.exception.ServiceUnavailableException;
 
 import java.util.Arrays;
@@ -238,6 +241,23 @@ public class AppServiceClient {
                 .header(ApiHeaders.X_USERNAME, username)
                 .retrieve()
                 .toBodilessEntity());
+    }
+
+    public PrekeyPublishResult publishPrekeys(String username, UUID deviceId, PrekeyPublishRequest request) {
+        return execute(() -> appRestClient.post()
+                .uri(ApiPaths.Keys.MY_DEVICE_PREKEYS, deviceId)
+                .header(ApiHeaders.X_USERNAME, username)
+                .body(request)
+                .retrieve()
+                .body(PrekeyPublishResult.class));
+    }
+
+    public X3dhBundle getX3dhBundle(String username, String keyOwner, UUID deviceId) {
+        return execute(() -> appRestClient.get()
+                .uri(ApiPaths.Keys.DEVICE_X3DH, keyOwner, deviceId)
+                .header(ApiHeaders.X_USERNAME, username)
+                .retrieve()
+                .body(X3dhBundle.class));
     }
 
     /**

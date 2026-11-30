@@ -6,7 +6,10 @@ import org.your.gossips.common.dto.DeviceKeyBundle;
 import org.your.gossips.common.dto.DeviceKeyInfo;
 import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.KeyVerifyRequest;
+import org.your.gossips.common.dto.PrekeyPublishRequest;
+import org.your.gossips.common.dto.PrekeyPublishResult;
 import org.your.gossips.common.dto.VerificationInfo;
+import org.your.gossips.common.dto.X3dhBundle;
 import org.your.gossips.gossipsgateway.adapter.out.AppServiceClient;
 import org.your.gossips.gossipsgateway.service.KeyService;
 
@@ -46,5 +49,15 @@ public class KeyServiceImpl implements KeyService {
     @Override
     public void unverify(String caller, String username, UUID deviceId) {
         appClient.unverifyDeviceKey(caller, username, deviceId);
+    }
+
+    @Override
+    public PrekeyPublishResult publishPrekeys(String username, UUID deviceId, PrekeyPublishRequest request) {
+        return appClient.publishPrekeys(username, deviceId, request);
+    }
+
+    @Override
+    public X3dhBundle getX3dhBundle(String caller, String username, UUID deviceId) {
+        return appClient.getX3dhBundle(caller, username, deviceId);
     }
 }

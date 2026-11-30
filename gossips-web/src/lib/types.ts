@@ -77,6 +77,12 @@ export interface DeviceKeyInfo {
   username: string;
   deviceId: string;
   publicKey: string;
+  /** Signing-ключ ECDSA P-256 (base64) — для проверки подписи signed prekey (X3DH). */
+  signingPublicKey: string;
+  /** Signed prekey ECDH P-256 (base64); null — устройство ещё не мигрировало на X3DH. */
+  signedPrekey?: string | null;
+  /** Подпись signedPrekey ключом signingPublicKey (base64). */
+  prekeySignature?: string | null;
   fingerprint: string;
   label?: string;
   createdAt: string;
@@ -92,8 +98,44 @@ export interface DeviceKeyBundle {
 
 export interface DeviceKeyUpsertRequest {
   publicKey: string;
+  signingPublicKey: string;
+  signedPrekey: string;
+  prekeySignature: string;
   fingerprint: string;
   label?: string;
+}
+
+/** Одноразовый X3DH prekey: публикуется пачкой, выдаётся один раз. */
+export interface PrekeyInfo {
+  keyId: string;
+  publicKey: string;
+}
+
+export interface PrekeyPublishResult {
+  /** Одноразовых prekeys, оставшихся в пуле устройства после этой загрузки. */
+  remaining: number;
+}
+
+/** Среднесрочный prekey устройства с подписью signing-ключом. */
+export interface SignedPrekey {
+  publicKey: string;
+  signature: string;
+}
+
+/** Выданный одноразовый prekey (отсутствует, когда пул пуст — X3DH деградирует до 3-DH). */
+export interface OneTimePrekey {
+  keyId: string;
+  publicKey: string;
+}
+
+/** X3DH-бандл устройства собеседника; одноразовый prekey выдаётся и сгорает этим запросом. */
+export interface X3dhBundle {
+  username: string;
+  deviceId: string;
+  identityKey: string;
+  signingKey: string;
+  signedPrekey: SignedPrekey;
+  oneTimePrekey: OneTimePrekey | null;
 }
 
 export interface KeyVerifyRequest {
