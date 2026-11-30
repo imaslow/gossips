@@ -18,8 +18,9 @@ import org.your.gossips.common.dto.MessageRequest;
 import org.your.gossips.common.dto.MessagesPage;
 import org.your.gossips.common.dto.Profile;
 import org.your.gossips.common.dto.ProfileUpdateRequest;
-import org.your.gossips.common.dto.PublicKeyInfo;
-import org.your.gossips.common.dto.PublicKeyUpsertRequest;
+import org.your.gossips.common.dto.DeviceKeyBundle;
+import org.your.gossips.common.dto.DeviceKeyInfo;
+import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.VerificationInfo;
 import org.your.gossips.common.dto.KeyVerifyRequest;
 import org.your.gossips.gossipsgateway.common.exception.ServiceUnavailableException;
@@ -188,43 +189,52 @@ public class AppServiceClient {
                 .toBodilessEntity());
     }
 
-    public PublicKeyInfo publishKey(String username, PublicKeyUpsertRequest request) {
+    public DeviceKeyInfo publishDeviceKey(String username, UUID deviceId, DeviceKeyUpsertRequest request) {
         return execute(() -> appRestClient.put()
-                .uri(ApiPaths.Keys.ME)
+                .uri(ApiPaths.Keys.MY_DEVICE, deviceId)
                 .header(ApiHeaders.X_USERNAME, username)
                 .body(request)
                 .retrieve()
-                .body(PublicKeyInfo.class));
+                .body(DeviceKeyInfo.class));
     }
 
-    public PublicKeyInfo getOwnKey(String username) {
+    public DeviceKeyBundle getOwnDevices(String username) {
         return execute(() -> appRestClient.get()
                 .uri(ApiPaths.Keys.ME)
                 .header(ApiHeaders.X_USERNAME, username)
                 .retrieve()
-                .body(PublicKeyInfo.class));
+                .body(DeviceKeyBundle.class));
     }
 
-    public PublicKeyInfo getUserKey(String username, String keyOwner) {
+    public DeviceKeyBundle getUserDeviceBundle(String username, String keyOwner) {
         return execute(() -> appRestClient.get()
                 .uri(ApiPaths.Keys.USER, keyOwner)
                 .header(ApiHeaders.X_USERNAME, username)
                 .retrieve()
-                .body(PublicKeyInfo.class));
+                .body(DeviceKeyBundle.class));
     }
 
-    public VerificationInfo verifyKey(String username, String keyOwner, KeyVerifyRequest request) {
+    public void revokeDevice(String username, UUID deviceId) {
+        execute(() -> appRestClient.delete()
+                .uri(ApiPaths.Keys.MY_DEVICE, deviceId)
+                .header(ApiHeaders.X_USERNAME, username)
+                .retrieve()
+                .toBodilessEntity());
+    }
+
+    public VerificationInfo verifyDeviceKey(
+            String username, String keyOwner, UUID deviceId, KeyVerifyRequest request) {
         return execute(() -> appRestClient.put()
-                .uri(ApiPaths.Keys.VERIFY, keyOwner)
+                .uri(ApiPaths.Keys.DEVICE_VERIFY, keyOwner, deviceId)
                 .header(ApiHeaders.X_USERNAME, username)
                 .body(request)
                 .retrieve()
                 .body(VerificationInfo.class));
     }
 
-    public void unverifyKey(String username, String keyOwner) {
+    public void unverifyDeviceKey(String username, String keyOwner, UUID deviceId) {
         execute(() -> appRestClient.delete()
-                .uri(ApiPaths.Keys.VERIFY, keyOwner)
+                .uri(ApiPaths.Keys.DEVICE_VERIFY, keyOwner, deviceId)
                 .header(ApiHeaders.X_USERNAME, username)
                 .retrieve()
                 .toBodilessEntity());

@@ -16,8 +16,9 @@ import org.your.gossips.common.dto.MessageRequest;
 import org.your.gossips.common.dto.MessagesPage;
 import org.your.gossips.common.dto.Profile;
 import org.your.gossips.common.dto.ProfileUpdateRequest;
-import org.your.gossips.common.dto.PublicKeyInfo;
-import org.your.gossips.common.dto.PublicKeyUpsertRequest;
+import org.your.gossips.common.dto.DeviceKeyBundle;
+import org.your.gossips.common.dto.DeviceKeyInfo;
+import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.RefreshTokenRequest;
 import org.your.gossips.common.dto.VerificationInfo;
 import org.your.gossips.common.dto.KeyVerifyRequest;
@@ -142,33 +143,39 @@ public class GatewayController implements GatewayAuthApi {
     }
 
     @Override
-    public ResponseEntity<PublicKeyInfo> gatewayPublishMyKey(PublicKeyUpsertRequest publicKeyUpsertRequest,
-                                                           String authorization) {
-        return ResponseEntity.ok(keyService.publish(
-                accessService.requireUsername(authorization), publicKeyUpsertRequest));
+    public ResponseEntity<DeviceKeyBundle> gatewayGetMyDevices(String authorization) {
+        return ResponseEntity.ok(keyService.getOwnDevices(accessService.requireUsername(authorization)));
     }
 
     @Override
-    public ResponseEntity<PublicKeyInfo> gatewayGetMyKey(String authorization) {
-        return ResponseEntity.ok(keyService.getOwn(accessService.requireUsername(authorization)));
+    public ResponseEntity<DeviceKeyInfo> gatewayPublishMyDeviceKey(
+            UUID deviceId, DeviceKeyUpsertRequest deviceKeyUpsertRequest, String authorization) {
+        return ResponseEntity.ok(keyService.publishDevice(
+                accessService.requireUsername(authorization), deviceId, deviceKeyUpsertRequest));
     }
 
     @Override
-    public ResponseEntity<PublicKeyInfo> gatewayGetUserKey(String username, String authorization) {
-        return ResponseEntity.ok(keyService.getFor(
+    public ResponseEntity<Void> gatewayRevokeMyDevice(UUID deviceId, String authorization) {
+        keyService.revokeDevice(accessService.requireUsername(authorization), deviceId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<DeviceKeyBundle> gatewayGetUserKeyBundle(String username, String authorization) {
+        return ResponseEntity.ok(keyService.getUserDevices(
                 accessService.requireUsername(authorization), username));
     }
 
     @Override
-    public ResponseEntity<VerificationInfo> gatewayVerifyUserKey(String username, KeyVerifyRequest keyVerifyRequest,
-                                                                 String authorization) {
+    public ResponseEntity<VerificationInfo> gatewayVerifyUserDeviceKey(
+            String username, UUID deviceId, KeyVerifyRequest keyVerifyRequest, String authorization) {
         return ResponseEntity.ok(keyService.verify(
-                accessService.requireUsername(authorization), username, keyVerifyRequest));
+                accessService.requireUsername(authorization), username, deviceId, keyVerifyRequest));
     }
 
     @Override
-    public ResponseEntity<Void> gatewayUnverifyUserKey(String username, String authorization) {
-        keyService.unverify(accessService.requireUsername(authorization), username);
+    public ResponseEntity<Void> gatewayUnverifyUserDeviceKey(String username, UUID deviceId, String authorization) {
+        keyService.unverify(accessService.requireUsername(authorization), username, deviceId);
         return ResponseEntity.noContent().build();
     }
 

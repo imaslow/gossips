@@ -3,11 +3,12 @@ package org.your.gossips.gossipsapp.service.impl;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.your.gossips.common.dto.DeviceKeyBundle;
+import org.your.gossips.common.dto.DeviceKeyInfo;
+import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.KeyVerifyRequest;
-import org.your.gossips.common.dto.PublicKeyInfo;
-import org.your.gossips.common.dto.PublicKeyUpsertRequest;
 import org.your.gossips.common.dto.VerificationInfo;
-import org.your.gossips.gossipsapp.adapter.out.model.StoredKey;
+import org.your.gossips.gossipsapp.adapter.out.model.StoredDevice;
 import org.your.gossips.gossipsapp.adapter.out.model.StoredKeyVerification;
 import org.your.gossips.gossipsapp.adapter.out.persistence.KeyPersistence;
 import org.your.gossips.gossipsapp.exception.KeyNotFoundException;
@@ -15,6 +16,8 @@ import org.your.gossips.gossipsapp.mapper.KeyMapper;
 import org.your.gossips.gossipsapp.service.KeyService;
 
 import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.UUID;
 
 @Slf4j
 @Service
@@ -25,60 +28,90 @@ public class KeyServiceImpl implements KeyService {
     private final KeyMapper keyMapper;
 
     @Override
-    public PublicKeyInfo publish(String username, PublicKeyUpsertRequest request) {
-        StoredKey stored = keyPersistence.upsert(new StoredKey(
+    public DeviceKeyInfo publishDevice(String username, UUID deviceId, DeviceKeyUpsertRequest request) {
+        StoredDevice stored = keyPersistence.upsert(new StoredDevice(
                 username,
+                deviceId,
                 request.getPublicKey(),
                 request.getFingerprint(),
+                request.getLabel(),
                 OffsetDateTime.now(),
                 OffsetDateTime.now()));
         // Логируем fingerprint, а не сам ключ: публичный ключ и так публичный, но лог короче
-        log.debug("Публичный ключ опубликован: '{}' (fingerprint={})", username, request.getFingerprint());
+        log.debug("Ключ устройства опубликован: '{}' (deviceId={}, fingerprint={})",
+                username, deviceId, request.getFingerprint());
         return keyMapper.toDto(stored);
     }
 
     @Override
-    public PublicKeyInfo getOwn(String username) {
-        PublicKeyInfo dto = keyMapper.toDto(requireKey(username));
-        dto.setVerified(false);
-        return dto;
+    public DeviceKeyBundle getOwnDevices(String username) {
+        List<StoredDevice> devices = requireDevices(username);
+        DeviceKeyBundle bundle = new DeviceKeyBundle();
+        bundle.setDevices(devices.stream().map(keyMapper::toDto).toList());
+        // Свои устройства для самого владельца не «верифицированы» — флаг про чужую верификацию
+        bundle.getDevices().forEach(device -> device.setVerified(false));
+        return bundle;
     }
 
     @Override
-    public PublicKeyInfo getFor(String caller, String username) {
-        StoredKey key = requireKey(username);
-        PublicKeyInfo dto = keyMapper.toDto(key);
-        dto.setVerified(isVerifiedWith(caller, username, key.fingerprint()));
-        log.debug("Ключ запрошен для E2E: caller='{}', owner='{}', verified={}", caller, username, dto.getVerified());
-        return dto;
+    public DeviceKeyBundle getUserDevices(String caller, String username) {
+        List<StoredDevice> devices = requireDevices(username);
+        DeviceKeyBundle bundle = new DeviceKeyBundle();
+        bundle.setDevices(devices.stream()
+                .map(device -> {
+                    DeviceKeyInfo dto = keyMapper.toDto(device);
+                    dto.setVerified(isVerifiedWith(caller, username, device.deviceId(), device.fingerprint()));
+                    return dto;
+                })
+                .toList());
+        log.debug("Связка устройств запрошена для E2E: caller='{}', owner='{}', devices={}",
+                caller, username, bundle.getDevices().size());
+        return bundle;
     }
 
     @Override
-    public VerificationInfo verify(String caller, String username, KeyVerifyRequest request) {
+    public void revokeDevice(String username, UUID deviceId) {
+        keyPersistence.deleteDevice(username, deviceId);
+        log.debug("Устройство отозвано: '{}' (deviceId={})", username, deviceId);
+    }
+
+    @Override
+    public VerificationInfo verify(String caller, String username, UUID deviceId, KeyVerifyRequest request) {
+        // Верифицировать можно только существующее устройство
+        requireDevice(username, deviceId);
         StoredKeyVerification saved = keyPersistence.upsertVerification(
-                caller, username, request.getFingerprint());
-        log.debug("Ключ верифицирован: caller='{}', owner='{}'", caller, username);
+                caller, username, deviceId, request.getFingerprint());
+        log.debug("Ключ устройства верифицирован: caller='{}', owner='{}', deviceId={}", caller, username, deviceId);
         return keyMapper.toDto(saved);
     }
 
     @Override
-    public void unverify(String caller, String username) {
-        keyPersistence.deleteVerification(caller, username);
-        log.debug("Верификация ключа снята: caller='{}', owner='{}'", caller, username);
+    public void unverify(String caller, String username, UUID deviceId) {
+        keyPersistence.deleteVerification(caller, username, deviceId);
+        log.debug("Верификация ключа устройства снята: caller='{}', owner='{}', deviceId={}", caller, username, deviceId);
     }
 
-    /** Публичный ключ пользователя; при отсутствии — KeyNotFoundException (404). */
-    private StoredKey requireKey(String username) {
-        return keyPersistence.findByUsername(username)
+    /** Устройства пользователя; при отсутствии — KeyNotFoundException (404). */
+    private List<StoredDevice> requireDevices(String username) {
+        List<StoredDevice> devices = keyPersistence.findByUsername(username);
+        if (devices.isEmpty()) {
+            throw new KeyNotFoundException(username);
+        }
+        return devices;
+    }
+
+    /** Конкретное устройство пользователя; при отсутствии — KeyNotFoundException (404). */
+    private StoredDevice requireDevice(String username, UUID deviceId) {
+        return keyPersistence.findDevice(username, deviceId)
                 .orElseThrow(() -> new KeyNotFoundException(username));
     }
 
     /**
-     * Верификация действительна, только если caller верифицировал ровно этот отпечаток:
-     * смена ключа собеседником делает старую верификацию недействительной.
+     * Верификация действительна, только если caller верифицировал ровно этот отпечаток
+     * на этом устройстве: смена ключа на устройстве делает старую верификацию недействительной.
      */
-    private boolean isVerifiedWith(String caller, String username, String fingerprint) {
-        return keyPersistence.findVerification(caller, username)
+    private boolean isVerifiedWith(String caller, String username, UUID deviceId, String fingerprint) {
+        return keyPersistence.findVerification(caller, username, deviceId)
                 .map(verification -> verification.fingerprint().equals(fingerprint))
                 .orElse(false);
     }

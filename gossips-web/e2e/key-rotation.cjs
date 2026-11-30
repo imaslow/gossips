@@ -1,12 +1,15 @@
 /**
- * Сценарный тест ротации E2E-ключей (контур управления ключами).
+ * Сценарный тест ротации E2E-ключей (контур управления ключами, мульти-девайс).
  *
  * Покрывает:
  *  - базовый шифрованный обмен между двумя пользователями;
- *  - вход одного из них с «нового устройства» (чистый профиль браузера) —
- *    должен появиться диалог конфликта ключей, молчаливая перезапись недопустима;
- *  - после осознанной перезаписи у собеседника баннер «ключ изменился»,
- *    новое устройство расшифровывает, старое — честно показывает заглушку.
+ *  - вход с НОВОГО устройства (чистый профиль браузера) — конфликта нет:
+ *    ключ публикуется вторым устройством в связку (см. диалог «Мои устройства»);
+ *  - конфликт возникает, когда device_id тот же, а локальная пара другая
+ *    (IndexedDB очищен): молчаливая перезапись недопустима — только явное решение;
+ *  - после осознанной перезаписи + отзыва старого устройства у собеседника
+ *    баннер «ключ изменился», новое устройство расшифровывает,
+ *    старое — честно показывает заглушку.
  *
  * Предусловия: поднят полный стек (docker compose up), UI доступен на :7100,
  * установлен Chrome (запуск через channel: "chrome").
@@ -46,6 +49,13 @@ async function sendAndWait(sender, receiver, text, fromSidebarName) {
   return receiver.getByText(text).first().waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
 }
 
+/** Открывает «Мои устройства» и ждёт загрузку списка. */
+async function openDevices(page) {
+  await page.getByRole("button", { name: "Мои устройства" }).click();
+  await page.getByText("Мои устройства").first().waitFor({ timeout: 10000 });
+  await page.waitForTimeout(500);
+}
+
 (async () => {
   const RUN = Date.now();
   const A = `ra-${RUN}`, B = `rb-${RUN}`;
@@ -66,7 +76,8 @@ async function sendAndWait(sender, receiver, text, fromSidebarName) {
   // сообщение 1: базовый обмен
   check("сообщение 1: B расшифровал", await sendAndWait(pa, pb1, "msg-1-hello", A));
 
-  // B «меняет устройство»: чистый профиль браузера
+  // B входит с НОВОГО устройства (чистый профиль): конфликта быть не должно —
+  // это второе устройство связки, а не перезапись первого
   const cb2 = await browser.newContext();
   const pb2 = await cb2.newPage();
   await pb2.goto(BASE, { waitUntil: "networkidle" });
@@ -74,16 +85,45 @@ async function sendAndWait(sender, receiver, text, fromSidebarName) {
   await pb2.locator("#login-username").fill(B);
   await pb2.locator("#login-password").fill("pass-12345");
   await pb2.getByRole("button", { name: "Войти" }).click();
+  await pb2.getByRole("button", { name: "Новый диалог" }).waitFor({ timeout: 15000 });
+  const conflictAtLogin = await pb2.getByText("Ключ другого устройства").first()
+    .waitFor({ timeout: 3000 }).then(() => true).catch(() => false);
+  check("у B на новом устройстве НЕТ диалога конфликта (новое устройство связки)", !conflictAtLogin);
 
-  // диалог конфликта ключей
+  // в связке B теперь два устройства
+  await openDevices(pb2);
+  const deviceCount = await pb2.getByTestId("device-entry").count();
+  check("в связке B два устройства", deviceCount === 2);
+  const currentMarked = await pb2.getByTestId("current-device").count();
+  check("текущее устройство помечено", currentMarked === 1);
+  await pb2.keyboard.press("Escape");
+
+  // конфликт теперь только при расхождении пары под тем же device_id:
+  // стираем локальную пару (IndexedDB), device_id из localStorage сохраняется —
+  // сгенерируется новая пара, её отпечаток не совпадёт с опубликованным
+  await pb2.evaluate(() => new Promise((resolve) => {
+    const req = indexedDB.deleteDatabase("gossips-crypto");
+    req.onsuccess = () => resolve();
+    req.onerror = () => resolve();
+    req.onblocked = () => resolve();
+  }));
+  await pb2.reload({ waitUntil: "networkidle" });
   const conflictVisible = await pb2.getByText("Ключ другого устройства").first()
     .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
-  check("у B на новом устройстве появился диалог конфликта ключей", conflictVisible);
+  check("после очистки пары под тем же device_id — диалог конфликта", conflictVisible);
 
-  // сознательно делаем новое устройство основным
+  // сознательно перезаписываем ключ текущего устройства
   await pb2.getByRole("button", { name: "Сделать этот браузер основным" }).click();
   await pb2.getByRole("button", { name: "Новый диалог" }).waitFor({ timeout: 15000 });
   check("конфликт разрешён перезаписью", true);
+
+  // старое устройство B отзываем — иначе собеседник по-прежнему шифрует на его ключ
+  await openDevices(pb2);
+  await pb2.getByTestId("revoke-device").click();
+  await pb2.waitForTimeout(1000);
+  const remaining = await pb2.getByTestId("device-entry").count();
+  check("старое устройство отозвано, в связке осталось одно", remaining === 1);
+  await pb2.keyboard.press("Escape");
 
   // A отправляет ещё: свежий ключ B подтягивается на отправке, баннер о смене ключа
   await pa.getByPlaceholder("Сообщение…").fill("msg-2-after-rotation");
@@ -100,7 +140,7 @@ async function sendAndWait(sender, receiver, text, fromSidebarName) {
     .waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
   check("B(новое устройство) расшифровал msg-2", decAtB2);
 
-  // старое устройство B: сообщение пришло, но приватного ключа уже нет — E2E честен
+  // старое устройство B: сообщение пришло, но ключа для него уже нет — E2E честен
   const staleAtB1 = await pb1.getByText(/Не удалось расшифровать/).first()
     .waitFor({ timeout: 12000 }).then(() => true).catch(() => false);
   check("B(старое устройство) видит заглушку «не удалось расшифровать»", staleAtB1);

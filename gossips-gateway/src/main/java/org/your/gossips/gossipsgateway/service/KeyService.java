@@ -1,22 +1,27 @@
 package org.your.gossips.gossipsgateway.service;
 
+import org.your.gossips.common.dto.DeviceKeyBundle;
+import org.your.gossips.common.dto.DeviceKeyInfo;
+import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.KeyVerifyRequest;
-import org.your.gossips.common.dto.PublicKeyInfo;
-import org.your.gossips.common.dto.PublicKeyUpsertRequest;
 import org.your.gossips.common.dto.VerificationInfo;
 
+import java.util.UUID;
+
 /**
- * Директория E2E-ключей: проксирование в app-сервис от имени аутентифицированного пользователя.
+ * Директория E2E-ключей устройств: проксирование в app-сервис от имени аутентифицированного пользователя.
  */
 public interface KeyService {
 
-    PublicKeyInfo publish(String username, PublicKeyUpsertRequest request);
+    DeviceKeyInfo publishDevice(String username, UUID deviceId, DeviceKeyUpsertRequest request);
 
-    PublicKeyInfo getOwn(String username);
+    DeviceKeyBundle getOwnDevices(String username);
 
-    PublicKeyInfo getFor(String caller, String username);
+    DeviceKeyBundle getUserDevices(String caller, String username);
 
-    VerificationInfo verify(String caller, String username, KeyVerifyRequest request);
+    void revokeDevice(String username, UUID deviceId);
 
-    void unverify(String caller, String username);
+    VerificationInfo verify(String caller, String username, UUID deviceId, KeyVerifyRequest request);
+
+    void unverify(String caller, String username, UUID deviceId);
 }

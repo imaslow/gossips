@@ -1,31 +1,37 @@
 import { api, ApiError } from "./api";
+import { myDeviceId } from "./device";
 import { ensureIdentity, exportPublicKeyBase64, fingerprintOf } from "./crypto";
-import type { PublicKeyInfo, VerificationInfo } from "./types";
+import type { DeviceKeyBundle, DeviceKeyInfo, VerificationInfo } from "./types";
 
-/** Итог синхронизации identity-ключа при входе. */
+/** Итог синхронизации ключа устройства при входе. */
 export type KeySyncStatus = "published" | "unchanged" | "conflict";
 
 /** localStorage: последний виденный нами отпечаток ключа собеседника (детект смены). */
 const seenFingerprintKey = (username: string) => `gossips.seen-key.${username}`;
 
+/** Стабильная подпись связки: отпечатки всех устройств отсортированы и склеены. */
+function bundleStamp(fingerprints: string[]): string {
+  return [...fingerprints].sort().join("|");
+}
+
 /**
- * Детект смены ключа: true, если раньше мы видели для этого пользователя
- * другой отпечаток. Первый просмотр ключа (кэша ещё нет) сменой не считается.
+ * Детект смены связки: true, если раньше мы видели для этого пользователя
+ * другой набор отпечатков. Первый просмотр (кэша ещё нет) сменой не считается.
  */
-export function isFingerprintChanged(username: string, fingerprint: string): boolean {
+export function isFingerprintChanged(username: string, fingerprints: string[]): boolean {
   const seen = localStorage.getItem(seenFingerprintKey(username));
-  return seen !== null && seen !== fingerprint;
+  return seen !== null && seen !== bundleStamp(fingerprints);
 }
 
-/** Запоминает отпечаток ключа собеседника как последний виденный. */
-export function rememberFingerprint(username: string, fingerprint: string): void {
-  localStorage.setItem(seenFingerprintKey(username), fingerprint);
+/** Запоминает отпечатки связки собеседника как последние виденные. */
+export function rememberFingerprint(username: string, fingerprints: string[]): void {
+  localStorage.setItem(seenFingerprintKey(username), bundleStamp(fingerprints));
 }
 
-/** Собственный опубликованный ключ; null — не опубликован (404). */
-async function fetchOwnKey(): Promise<PublicKeyInfo | null> {
+/** Связка собственных устройств; null — на сервере устройств нет (404). */
+export async function fetchMyDevices(): Promise<DeviceKeyBundle | null> {
   try {
-    return await api<PublicKeyInfo>("/api/keys/me");
+    return await api<DeviceKeyBundle>("/api/keys/me");
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) {
       return null;
@@ -35,38 +41,46 @@ async function fetchOwnKey(): Promise<PublicKeyInfo | null> {
 }
 
 /**
- * Синхронизация identity-ключа при входе. Приватный ключ генерируется один раз
+ * Синхронизация ключа устройства при входе. Пара генерируется один раз
  * (см. ensureIdentity) и живёт только в IndexedDB этого браузера — сюда не попадает.
  *
- * - на сервере ключа нет — публикуем наш;
- * - на сервере наш отпечаток — ничего не делаем;
- * - на сервере ДРУГОЙ отпечаток — "conflict": серверный ключ принадлежит другому
- *   браузеру/устройству, и молча перезаписывать его нельзя — только явное действие
- *   пользователя (см. publishMyKey).
+ * - устройства на сервере нет — публикуем ключ;
+ * - наш отпечаток совпал — обновляем lastSeenAt повторной публикацией ("unchanged");
+ * - на сервере ДРУГОЙ отпечаток для этого deviceId — "conflict": локальная пара
+ *   (очищен localStorage, другой браузер под тем же id не бывает, но IndexedDB
+ *   могли перенести) расходится с сервером — молча перезаписывать нельзя,
+ *   только явное действие пользователя (см. publishMyKey).
  */
 export async function syncMyKey(): Promise<KeySyncStatus> {
-  const pair = await ensureIdentity();
-  const existing = await fetchOwnKey();
-  if (!existing) {
+  const deviceId = myDeviceId();
+  const pair = await ensureIdentity(deviceId);
+  const fingerprint = await fingerprintOf(pair);
+  const bundle = await fetchMyDevices();
+  const mine = bundle?.devices.find((d) => d.deviceId === deviceId);
+  if (!mine) {
     await publishMyKey();
     return "published";
   }
-  const fingerprint = await fingerprintOf(pair);
-  return existing.fingerprint === fingerprint ? "unchanged" : "conflict";
+  if (mine.fingerprint === fingerprint) {
+    await publishMyKey();
+    return "unchanged";
+  }
+  return "conflict";
 }
 
 /**
- * Перезаписывает серверный ключ ключом этого браузера (upsert).
+ * Публикует/обновляет ключ ТЕКУЩЕГО устройства в связке (upsert по deviceId).
  * Одна повторная попытка: при reload vite dev (re-optimization) первая
  * отправка может оборваться вместе с прокси.
  */
 export async function publishMyKey(): Promise<void> {
-  const pair = await ensureIdentity();
+  const deviceId = myDeviceId();
+  const pair = await ensureIdentity(deviceId);
   const publicKey = await exportPublicKeyBase64(pair);
   const fingerprint = await fingerprintOf(pair);
   for (let attempt = 0; ; attempt++) {
     try {
-      await api<PublicKeyInfo>("/api/keys/me", {
+      await api(`/api/keys/me/devices/${deviceId}`, {
         method: "PUT",
         body: { publicKey, fingerprint },
       });
@@ -80,10 +94,29 @@ export async function publishMyKey(): Promise<void> {
   }
 }
 
-/** Публичный ключ собеседника; null — ключ не опубликован (404 KeyNotFound). */
-export async function fetchPeerKey(username: string): Promise<PublicKeyInfo | null> {
+/** Отзывает устройство из связки (его копии новых сообщений уже не получат). */
+export async function revokeDevice(deviceId: string): Promise<void> {
+  await api(`/api/keys/me/devices/${deviceId}`, { method: "DELETE" });
+}
+
+/**
+ * Своя связка устройств; при отсутствии — публикует ключ текущего устройства
+ * и возвращает связку заново. Нужна отправителю: свои копии сообщения
+ * зашиваются на публичные ключи ВСЕХ своих устройств.
+ */
+export async function requireMyDevices(): Promise<DeviceKeyInfo[]> {
+  let bundle = await fetchMyDevices();
+  if (!bundle || bundle.devices.length === 0) {
+    await publishMyKey();
+    bundle = await fetchMyDevices();
+  }
+  return bundle?.devices ?? [];
+}
+
+/** Связка устройств собеседника; null — связка пуста (404 KeyNotFound). */
+export async function fetchPeerBundle(username: string): Promise<DeviceKeyBundle | null> {
   try {
-    return await api<PublicKeyInfo>(`/api/keys/${encodeURIComponent(username)}`);
+    return await api<DeviceKeyBundle>(`/api/keys/${encodeURIComponent(username)}`);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) {
       return null;
@@ -92,15 +125,24 @@ export async function fetchPeerKey(username: string): Promise<PublicKeyInfo | nu
   }
 }
 
-/** Сохраняет верификацию отпечатка ключа собеседника (safety number сверен). */
-export async function verifyPeerKey(username: string, fingerprint: string): Promise<VerificationInfo> {
-  return api<VerificationInfo>(`/api/keys/${encodeURIComponent(username)}/verify`, {
-    method: "PUT",
-    body: { fingerprint },
-  });
+/** Сохраняет верификацию отпечатка конкретного устройства собеседника. */
+export async function verifyPeerKey(
+  username: string,
+  deviceId: string,
+  fingerprint: string,
+): Promise<VerificationInfo> {
+  return api<VerificationInfo>(
+    `/api/keys/${encodeURIComponent(username)}/devices/${deviceId}/verify`,
+    {
+      method: "PUT",
+      body: { fingerprint },
+    },
+  );
 }
 
-/** Снимает верификацию ключа собеседника (идемпотентно). */
-export async function unverifyPeerKey(username: string): Promise<void> {
-  await api(`/api/keys/${encodeURIComponent(username)}/verify`, { method: "DELETE" });
+/** Снимает верификацию устройства собеседника (идемпотентно). */
+export async function unverifyPeerKey(username: string, deviceId: string): Promise<void> {
+  await api(`/api/keys/${encodeURIComponent(username)}/devices/${deviceId}/verify`, {
+    method: "DELETE",
+  });
 }

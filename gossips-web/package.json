@@ -8,7 +8,9 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test:e2e:key-rotation": "node e2e/key-rotation.cjs"
+    "test:e2e:key-rotation": "node e2e/key-rotation.cjs",
+    "test:e2e:multi-device": "node e2e/multi-device.cjs",
+    "test:e2e:group-multi-device": "node e2e/group-multi-device.cjs"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.0",

@@ -435,61 +435,90 @@ paths:
           description: Not a conversation member
 
   /api/keys/me:
-    put:
+    get:
       tags:
         - Keys
-      summary: Publish own public key
-      description: Creates or replaces the caller's E2E public key. Internal endpoint — caller comes from the X-Username header set by the gateway.
-      operationId: publishMyKey
+      summary: Get own device bundle
+      description: All devices of the caller with published E2E keys. The sender seals a message-key copy for every own device, so each device can decrypt its own sent history. 404 if no devices published yet. Internal endpoint — caller comes from the X-Username header set by the gateway.
+      operationId: getMyDevices
       parameters:
         - name: X-Username
           in: header
           required: true
           schema:
             type: string
+      responses:
+        '200':
+          description: Own device bundle
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceKeyBundle'
+        '404':
+          description: No devices published yet
+
+  /api/keys/me/devices/{deviceId}:
+    put:
+      tags:
+        - Keys
+      summary: Publish device key
+      description: Creates or replaces the key of the caller's device (identified by the client-generated deviceId). Refreshing the same deviceId updates lastSeenAt. Each browser/device holds its own identity key pair — this is the multi-device directory entry.
+      operationId: publishMyDeviceKey
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PublicKeyUpsertRequest'
+              $ref: '#/components/schemas/DeviceKeyUpsertRequest'
       responses:
         '200':
-          description: Published key
+          description: Published device key
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PublicKeyInfo'
+                $ref: '#/components/schemas/DeviceKeyInfo'
 
-    get:
+    delete:
       tags:
         - Keys
-      summary: Get own public key
-      description: Returns the caller's published key, 404 if not published yet.
-      operationId: getMyKey
+      summary: Revoke device
+      description: Removes the device from the caller's bundle — senders stop sealing message-key copies for it. Idempotent. The device can re-register later by publishing its key again.
+      operationId: revokeMyDevice
       parameters:
         - name: X-Username
           in: header
           required: true
           schema:
             type: string
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       responses:
-        '200':
-          description: Own public key
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PublicKeyInfo'
-        '404':
-          description: Key not published yet
+        '204':
+          description: Device revoked (or was not present)
 
   /api/keys/{username}:
     get:
       tags:
         - Keys
-      summary: Get user's public key
-      description: Public key directory lookup — needed to start an encrypted conversation. The `verified` flag tells whether the caller has verified this exact key fingerprint.
-      operationId: getUserKey
+      summary: Get user's device bundle
+      description: All devices of the user with published E2E keys — the sender seals a message-key copy for every device of the recipient. The `verified` flag per device tells whether the caller has verified this exact key fingerprint.
+      operationId: getUserKeyBundle
       parameters:
         - name: X-Username
           in: header
@@ -505,21 +534,21 @@ paths:
             maxLength: 64
       responses:
         '200':
-          description: User's public key
+          description: User's device bundle
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PublicKeyInfo'
+                $ref: '#/components/schemas/DeviceKeyBundle'
         '404':
-          description: User has not published a key
+          description: User has no devices with published keys
 
-  /api/keys/{username}/verify:
+  /api/keys/{username}/devices/{deviceId}/verify:
     put:
       tags:
         - Keys
-      summary: Verify user's key
-      description: Marks the user's key as verified by the caller. Verification binds to the fingerprint — key rotation invalidates it.
-      operationId: verifyUserKey
+      summary: Verify device key
+      description: Marks the device key of the user as verified by the caller (safety number compared). Verification binds to the fingerprint — key replacement on that device invalidates it.
+      operationId: verifyUserDeviceKey
       parameters:
         - name: X-Username
           in: header
@@ -533,6 +562,12 @@ paths:
             type: string
             minLength: 3
             maxLength: 64
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       requestBody:
         required: true
         content:
@@ -550,9 +585,9 @@ paths:
     delete:
       tags:
         - Keys
-      summary: Remove key verification
-      description: Removes the caller's verification of the user's key. Idempotent.
-      operationId: unverifyUserKey
+      summary: Remove device key verification
+      description: Removes the caller's verification of the user's device key. Idempotent.
+      operationId: unverifyUserDeviceKey
       parameters:
         - name: X-Username
           in: header
@@ -566,6 +601,12 @@ paths:
             type: string
             minLength: 3
             maxLength: 64
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       responses:
         '204':
           description: Verification removed (or was not set)
@@ -708,38 +749,59 @@ components:
           example: alex123
       description: Contact addition request
 
-    PublicKeyInfo:
+    DeviceKeyBundle:
+      type: object
+      required:
+        - devices
+      properties:
+        devices:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeviceKeyInfo'
+      description: Bundle of a user's devices with published E2E keys — every device gets its own sealed message-key copy
+
+    DeviceKeyInfo:
       type: object
       properties:
         username:
           type: string
-          description: Key owner
+          description: Device owner
           example: alex123
+        deviceId:
+          type: string
+          format: uuid
+          description: Client-generated device identifier
+          example: 9b2e...-...
         publicKey:
           type: string
-          description: Public identity key (base64)
+          description: Device identity public key (base64)
           example: MCowBQYDK2VuAyEA...
         fingerprint:
           type: string
           description: Key fingerprint (sha256, base64url) — basis of the safety number
           example: dB2fq81kOBo
+        label:
+          type: string
+          maxLength: 64
+          description: Optional human-readable device label
+          example: Рабочий ноутбук
         createdAt:
           type: string
           format: date-time
-          description: When the key was first published
+          description: When the device first published its key
           example: 2024-01-15T10:30:00
-        updatedAt:
+        lastSeenAt:
           type: string
           format: date-time
-          description: When the key was last replaced
+          description: When the device last refreshed its key
           example: 2024-01-15T10:30:00
         verified:
           type: boolean
           description: Whether the caller has verified this exact fingerprint
           example: true
-      description: Published E2E public key
+      description: Published E2E device key
 
-    PublicKeyUpsertRequest:
+    DeviceKeyUpsertRequest:
       type: object
       required:
         - publicKey
@@ -749,7 +811,7 @@ components:
           type: string
           minLength: 32
           maxLength: 1024
-          description: Public identity key (base64)
+          description: Device identity public key (base64)
           example: MCowBQYDK2VuAyEA...
         fingerprint:
           type: string
@@ -757,7 +819,12 @@ components:
           maxLength: 64
           description: Key fingerprint (sha256, base64url) — computed on client
           example: dB2fq81kOBo
-      description: Key publication request
+        label:
+          type: string
+          maxLength: 64
+          description: Optional human-readable device label
+          example: Рабочий ноутбук
+      description: Device key publication request
 
     KeyVerifyRequest:
       type: object
@@ -777,8 +844,13 @@ components:
       properties:
         username:
           type: string
-          description: Whose key is verified
+          description: Whose device key is verified
           example: alex123
+        deviceId:
+          type: string
+          format: uuid
+          description: Verified device
+          example: 9b2e...-...
         fingerprint:
           type: string
           description: Verified fingerprint
@@ -788,7 +860,7 @@ components:
           format: date-time
           description: When the verification was saved
           example: 2024-01-15T10:30:00
-      description: Key verification record
+      description: Device key verification record
 
     ConversationCreateRequest:
       type: object

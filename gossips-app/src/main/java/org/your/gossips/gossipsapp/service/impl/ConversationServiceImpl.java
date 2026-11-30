@@ -185,11 +185,11 @@ public class ConversationServiceImpl implements ConversationService {
                 new StoredMessage(null, username, content, null, conversationId, null, encrypted, false));
         log.debug("Сообщение в {} от '{}' (encrypted={})", conversationId, username, encrypted);
         Message message = messageMapper.toDto(stored);
-        // Realtime-доставка всем участникам, кроме автора (у автора сообщение уже на экране)
+        // Realtime-доставка всем участникам, ВКЛЮЧАЯ автора: мульти-девайс —
+        // другие устройства автора должны получить сообщение живьём.
+        // Отправляющее устройство дедуплицирует его по id (локальное эхо уже на экране).
         for (String member : conversationPersistence.findMemberUsernames(conversationId)) {
-            if (!member.equals(username)) {
-                pushNotifier.pushMessage(member, conversationId, message);
-            }
+            pushNotifier.pushMessage(member, conversationId, message);
         }
         return message;
     }
@@ -229,10 +229,10 @@ public class ConversationServiceImpl implements ConversationService {
         StoredMessage stored = messagePersistence.insert(
                 new StoredMessage(null, actor, text, null, conversationId, null, false, true));
         Message message = messageMapper.toDto(stored);
+        // Всем участникам, включая инициатора: его другие устройства получают
+        // событие живьём (отправляющее дедуплицирует по id).
         for (String member : conversationPersistence.findMemberUsernames(conversationId)) {
-            if (!member.equals(actor)) {
-                pushNotifier.pushMessage(member, conversationId, message);
-            }
+            pushNotifier.pushMessage(member, conversationId, message);
         }
     }
 

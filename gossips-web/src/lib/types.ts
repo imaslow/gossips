@@ -72,19 +72,28 @@ export interface MessageRequest {
   encrypted?: boolean;
 }
 
-export interface PublicKeyInfo {
+/** Публичный ключ E2E одного устройства пользователя. */
+export interface DeviceKeyInfo {
   username: string;
+  deviceId: string;
   publicKey: string;
   fingerprint: string;
+  label?: string;
   createdAt: string;
-  updatedAt: string;
-  /** Верифицировал ли caller именно этот отпечаток (актуально только для getFor). */
+  lastSeenAt: string;
+  /** Верифицировал ли caller именно этот отпечаток (актуально только для связки собеседника). */
   verified: boolean;
 }
 
-export interface PublicKeyUpsertRequest {
+/** Связка устройств пользователя с опубликованными ключами. */
+export interface DeviceKeyBundle {
+  devices: DeviceKeyInfo[];
+}
+
+export interface DeviceKeyUpsertRequest {
   publicKey: string;
   fingerprint: string;
+  label?: string;
 }
 
 export interface KeyVerifyRequest {
@@ -93,6 +102,7 @@ export interface KeyVerifyRequest {
 
 export interface VerificationInfo {
   username: string;
+  deviceId: string;
   fingerprint: string;
   verifiedAt: string;
 }

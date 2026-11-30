@@ -8,8 +8,9 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { api } from "@/lib/api";
 import { avatarStyle } from "@/lib/avatar";
 import { decryptMessage, encryptGroupMessage, encryptMessage, ensureIdentity } from "@/lib/crypto";
-import { fetchPeerKey, isFingerprintChanged, rememberFingerprint } from "@/lib/keys";
-import type { Conversation, ConversationMember, Message, MessagesPage, PublicKeyInfo } from "@/lib/types";
+import { myDeviceId } from "@/lib/device";
+import { fetchPeerBundle, isFingerprintChanged, rememberFingerprint, requireMyDevices } from "@/lib/keys";
+import type { Conversation, ConversationMember, DeviceKeyBundle, DeviceKeyInfo, Message, MessagesPage } from "@/lib/types";
 import type { LiveMessage } from "@/sections/MessengerView";
 import MembersDialog from "@/sections/MembersDialog";
 import VerifyKeyDialog from "@/sections/VerifyKeyDialog";
@@ -72,14 +73,14 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const [messages, setMessages] = useState<DisplayMessage[] | null>(null);
   const [nextBeforeId, setNextBeforeId] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [peerKey, setPeerKey] = useState<PublicKeyInfo | null | undefined>(undefined);
-  /** Пара: ключ собеседника сменился с момента последнего виденного нами. */
+  const [peerBundle, setPeerBundle] = useState<DeviceKeyBundle | null | undefined>(undefined);
+  /** Пара: связка ключей собеседника сменилась с момента последнего виденного нами. */
   const [peerKeyChanged, setPeerKeyChanged] = useState(false);
   /** Группа: участники с отображаемыми именами (нужны и для шапки, и для подписей). */
   const [members, setMembers] = useState<ConversationMember[] | null>(null);
-  /** Группа: публичные ключи участников (username → ключ). null — ещё грузим. */
-  const [memberKeys, setMemberKeys] = useState<Map<string, PublicKeyInfo> | null>(null);
-  /** Группа: участники без опубликованного ключа — отправка недоступна. */
+  /** Группа: устройства участников (username -> его связка). null — ещё грузим. */
+  const [memberKeys, setMemberKeys] = useState<Map<string, DeviceKeyInfo[]> | null>(null);
+  /** Группа: участники без единого опубликованного устройства — отправка недоступна. */
   const [missingKeys, setMissingKeys] = useState<string[]>([]);
   const [membersOpen, setMembersOpen] = useState(false);
   const [draft, setDraft] = useState("");
@@ -96,6 +97,8 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const isGroupRef = useRef(isGroup);
   isGroupRef.current = isGroup;
   const myJoinedAtRef = useRef<string | null>(null);
+  /** device_id этого браузера — identity-пара и расшифровка строго по нему. */
+  const deviceId = myDeviceId();
 
   const decryptOne = useCallback(
     async (message: Message) => ({
@@ -105,13 +108,14 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
           // расшифровка заведомо не удалась бы, показываем понятную заглушку-разметку границы
           isGroupRef.current && myJoinedAtRef.current && message.timestamp < myJoinedAtRef.current
           ? "🔒 Сообщение зашифровано до вашего вступления в группу"
-          : await decryptMessage(await ensureIdentity(), message.content, {
+          : await decryptMessage(await ensureIdentity(deviceId), message.content, {
               isOwn: message.username === currentUsername,
               username: currentUsername,
+              deviceId,
             }).catch(() => "⚠ Не удалось расшифровать")
         : message.content,
     }),
-    [currentUsername],
+    [currentUsername, deviceId],
   );
 
   const loadMessages = useCallback(async () => {
@@ -123,17 +127,17 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     setNextBeforeId(page.nextBeforeId);
   }, [conversation.id, decryptOne]);
 
-  // Для группы тянем участников и их публичные ключи — без них не зашифровать
-  /** Свежие данные по ключам участников (без записи в state — для отправки). */
+  // Для группы тянем участников и связки их устройств — без них не зашифровать
+  /** Свежие данные по связкам участников (без записи в state — для отправки). */
   const fetchGroupKeys = useCallback(async () => {
     const memberList = await api<ConversationMember[]>(`/api/conversations/${conversation.id}/members`);
     myJoinedAtRef.current = memberList.find((m) => m.username === currentUsername)?.joinedAt ?? null;
-    const keys = new Map<string, PublicKeyInfo>();
+    const keys = new Map<string, DeviceKeyInfo[]>();
     const missing: string[] = [];
     for (const member of memberList) {
-      const info = await fetchPeerKey(member.username).catch(() => null);
-      if (info) {
-        keys.set(member.username, info);
+      const bundle = await fetchPeerBundle(member.username).catch(() => null);
+      if (bundle && bundle.devices.length > 0) {
+        keys.set(member.username, bundle.devices);
       } else {
         missing.push(member.displayName || member.username);
       }
@@ -163,16 +167,17 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     if (isGroup) {
       loadGroupKeys();
     } else {
-      fetchPeerKey(conversation.peer ?? "")
-        .then((info) => {
-          setPeerKey(info);
-          const peer = conversation.peer ?? "";
-          setPeerKeyChanged(info !== null && isFingerprintChanged(peer, info.fingerprint));
-          if (info) {
-            rememberFingerprint(peer, info.fingerprint);
+      const peer = conversation.peer ?? "";
+      fetchPeerBundle(peer)
+        .then((bundle) => {
+          setPeerBundle(bundle);
+          const fingerprints = bundle?.devices.map((d) => d.fingerprint) ?? [];
+          setPeerKeyChanged(bundle !== null && isFingerprintChanged(peer, fingerprints));
+          if (bundle) {
+            rememberFingerprint(peer, fingerprints);
           }
         })
-        .catch(() => setPeerKey(null));
+        .catch(() => setPeerBundle(null));
     }
     // Помечаем прочитанным при открытии
     api(`/api/conversations/${conversation.id}/read`, { method: "POST" })
@@ -294,27 +299,28 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     api(`/api/conversations/${conversation.id}/typing`, { method: "POST" }).catch(() => undefined);
   };
 
-  const ready = isGroup ? memberKeys !== null && missingKeys.length === 0 : !!peerKey;
+  const ready = isGroup ? memberKeys !== null && missingKeys.length === 0 : !!peerBundle && peerBundle.devices.length > 0;
 
   /**
-   * Свежий публичный ключ собеседника прямо перед шифрованием: ключ мог смениться
-   * после открытия чата (вход собеседника с другого устройства), кэш состояния
-   * для шифрования недопустим.
+   * Свежая связка устройств собеседника прямо перед шифрованием: состав мог
+   * смениться после открытия чата (вход собеседника с другого устройства),
+   * кэш состояния для шифрования недопустим.
    */
-  const requireFreshPeerKey = async (): Promise<PublicKeyInfo> => {
+  const requireFreshPeerBundle = async (): Promise<DeviceKeyBundle> => {
     const peer = conversation.peer ?? "";
-    const fresh = await fetchPeerKey(peer);
-    if (!fresh) {
+    const fresh = await fetchPeerBundle(peer);
+    if (!fresh || fresh.devices.length === 0) {
       throw new Error("Собеседник не опубликовал ключ — отправка невозможна");
     }
-    setPeerKey(fresh);
-    setPeerKeyChanged(isFingerprintChanged(peer, fresh.fingerprint));
-    rememberFingerprint(peer, fresh.fingerprint);
+    setPeerBundle(fresh);
+    const fingerprints = fresh.devices.map((d) => d.fingerprint);
+    setPeerKeyChanged(isFingerprintChanged(peer, fingerprints));
+    rememberFingerprint(peer, fingerprints);
     return fresh;
   };
 
-  /** Свежие ключи всех участников прямо перед шифрованием (группа). */
-  const requireFreshGroupKeys = async (): Promise<Map<string, PublicKeyInfo>> => {
+  /** Свежие связки всех участников прямо перед шифрованием (группа). */
+  const requireFreshGroupKeys = async (): Promise<Map<string, DeviceKeyInfo[]>> => {
     const { memberList, keys, missing } = await fetchGroupKeys();
     setMembers(memberList);
     setMemberKeys(keys);
@@ -333,18 +339,23 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     setSending(true);
     setError(null);
     try {
-      const pair = await ensureIdentity();
-      // Группа: один сеансовый ключ, зашитый на публичный ключ каждого участника.
-      // Ключи перечитываем на каждой отправке — молча шифровать на устаревший нельзя.
+      // Личный диалог (v=3): копия под каждое устройство собеседника и под каждое своё —
+      // связки перечитываем на каждой отправке, молча шифровать на устаревший состав нельзя.
       const content = isGroup
         ? await encryptGroupMessage(
-            [...(await requireFreshGroupKeys())].map(([username, info]) => ({
+            [...(await requireFreshGroupKeys())].map(([username, devices]) => ({
               username,
-              publicKey: info.publicKey,
+              devices: devices.map((d) => ({ deviceId: d.deviceId, publicKey: d.publicKey })),
             })),
             text,
           )
-        : await encryptMessage(pair, (await requireFreshPeerKey()).publicKey, text);
+        : await encryptMessage(
+            [
+              ...(await requireFreshPeerBundle()).devices,
+              ...(await requireMyDevices()),
+            ].map((d) => ({ deviceId: d.deviceId, publicKey: d.publicKey })),
+            text,
+          );
       const stored = await api<Message>(MESSAGES_BASE(conversation.id), {
         method: "POST",
         body: { content, encrypted: true },
@@ -377,15 +388,15 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="truncate font-medium">{title}</span>
-            {!isGroup && peerKey && (
+            {!isGroup && peerBundle && peerBundle.devices.length > 0 && (
               <button
                 type="button"
                 onClick={() => setVerifyOpen(true)}
                 className="shrink-0 rounded-full p-0.5 transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                aria-label={peerKey.verified ? "Ключ верифицирован — подробности" : "Сообщения зашифрованы — верифицировать ключ"}
-                title={peerKey.verified ? "Ключ верифицирован" : "Сообщения зашифрованы. Нажмите, чтобы сверить отпечатки"}
+                aria-label={peerBundle.devices.every((d) => d.verified) ? "Все устройства верифицированы — подробности" : "Сообщения зашифрованы — верифицировать устройства"}
+                title={peerBundle.devices.every((d) => d.verified) ? "Все устройства верифицированы" : "Сообщения зашифрованы. Нажмите, чтобы сверить отпечатки"}
               >
-                {peerKey.verified ? (
+                {peerBundle.devices.every((d) => d.verified) ? (
                   <ShieldCheck className="size-4 text-primary" aria-hidden />
                 ) : (
                   <Lock className="size-4 text-muted-foreground" aria-hidden />
@@ -425,16 +436,16 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
           Ключ собеседника изменился. Сверьте safety number, прежде чем доверять новому ключу.
         </div>
       )}
-      {!isGroup && peerKey === null && (
+      {!isGroup && (peerBundle == null || peerBundle.devices.length === 0) && (
         <div className="flex items-center gap-2 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
           <ShieldAlert className="size-4 shrink-0" aria-hidden />
-          У собеседника нет опубликованного ключа — отправка недоступна, он ещё не входил с нового клиента.
+          У собеседника нет опубликованных устройств — отправка недоступна, он ещё не входил с нового клиента.
         </div>
       )}
       {isGroup && memberKeys !== null && missingKeys.length > 0 && (
         <div className="flex items-center gap-2 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
           <ShieldAlert className="size-4 shrink-0" aria-hidden />
-          Нет опубликованного ключа у: {missingKeys.join(", ")} — отправка в беседу недоступна.
+          Нет опубликованных устройств у: {missingKeys.join(", ")} — отправка в беседу недоступна.
         </div>
       )}
       {error && (
@@ -563,8 +574,8 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
           onOpenChange={setVerifyOpen}
           peer={conversation.peer}
           peerTitle={title}
-          peerKey={peerKey ?? null}
-          onChanged={() => fetchPeerKey(conversation.peer as string).then(setPeerKey).catch(() => undefined)}
+          peerBundle={peerBundle ?? null}
+          onChanged={() => fetchPeerBundle(conversation.peer as string).then(setPeerBundle).catch(() => undefined)}
         />
       )}
     </div>

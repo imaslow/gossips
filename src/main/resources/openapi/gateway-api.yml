@@ -556,12 +556,12 @@ paths:
           description: App service unavailable
 
   /api/keys/me:
-    put:
+    get:
       tags:
         - GatewayAuth
-      summary: Publish own public key
-      description: Creates or replaces the caller's E2E public key
-      operationId: gatewayPublishMyKey
+      summary: Get own device bundle
+      description: All devices of the caller with published E2E keys, 404 if none
+      operationId: gatewayGetMyDevices
       parameters:
         - name: Authorization
           in: header
@@ -569,30 +569,64 @@ paths:
           schema:
             type: string
           description: JWT token
+      responses:
+        '200':
+          description: Own device bundle
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceKeyBundle'
+        '401':
+          description: Invalid or missing token
+        '404':
+          description: No devices published yet
+        '503':
+          description: App service unavailable
+
+  /api/keys/me/devices/{deviceId}:
+    put:
+      tags:
+        - GatewayAuth
+      summary: Publish device key
+      description: Creates or replaces the key of the caller's device
+      operationId: gatewayPublishMyDeviceKey
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PublicKeyUpsertRequest'
+              $ref: '#/components/schemas/DeviceKeyUpsertRequest'
       responses:
         '200':
-          description: Published key
+          description: Published device key
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PublicKeyInfo'
+                $ref: '#/components/schemas/DeviceKeyInfo'
         '401':
           description: Invalid or missing token
         '503':
           description: App service unavailable
 
-    get:
+    delete:
       tags:
         - GatewayAuth
-      summary: Get own public key
-      description: Returns the caller's published key, 404 if not published yet
-      operationId: gatewayGetMyKey
+      summary: Revoke device
+      description: Removes the device from the caller's bundle (idempotent)
+      operationId: gatewayRevokeMyDevice
       parameters:
         - name: Authorization
           in: header
@@ -600,17 +634,17 @@ paths:
           schema:
             type: string
           description: JWT token
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       responses:
-        '200':
-          description: Own public key
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PublicKeyInfo'
+        '204':
+          description: Device revoked (or was not present)
         '401':
           description: Invalid or missing token
-        '404':
-          description: Key not published yet
         '503':
           description: App service unavailable
 
@@ -618,9 +652,9 @@ paths:
     get:
       tags:
         - GatewayAuth
-      summary: Get user's public key
-      description: Public key directory lookup — needed to start an encrypted conversation
-      operationId: gatewayGetUserKey
+      summary: Get user's device bundle
+      description: All devices of the user with published E2E keys — the sender seals a copy of the message key for every device
+      operationId: gatewayGetUserKeyBundle
       parameters:
         - name: Authorization
           in: header
@@ -637,25 +671,25 @@ paths:
             maxLength: 64
       responses:
         '200':
-          description: User's public key
+          description: User's device bundle
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PublicKeyInfo'
+                $ref: '#/components/schemas/DeviceKeyBundle'
         '401':
           description: Invalid or missing token
         '404':
-          description: User has not published a key
+          description: User has no devices with published keys
         '503':
           description: App service unavailable
 
-  /api/keys/{username}/verify:
+  /api/keys/{username}/devices/{deviceId}/verify:
     put:
       tags:
         - GatewayAuth
-      summary: Verify user's key
-      description: Marks the user's key as verified by the caller (binds to fingerprint)
-      operationId: gatewayVerifyUserKey
+      summary: Verify device key
+      description: Marks the device key of the user as verified by the caller (binds to fingerprint)
+      operationId: gatewayVerifyUserDeviceKey
       parameters:
         - name: Authorization
           in: header
@@ -670,6 +704,12 @@ paths:
             type: string
             minLength: 3
             maxLength: 64
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       requestBody:
         required: true
         content:
@@ -691,9 +731,9 @@ paths:
     delete:
       tags:
         - GatewayAuth
-      summary: Remove key verification
-      description: Removes the caller's verification of the user's key (idempotent)
-      operationId: gatewayUnverifyUserKey
+      summary: Remove device key verification
+      description: Removes the caller's verification of the user's device key (idempotent)
+      operationId: gatewayUnverifyUserDeviceKey
       parameters:
         - name: Authorization
           in: header
@@ -708,6 +748,12 @@ paths:
             type: string
             minLength: 3
             maxLength: 64
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
       responses:
         '204':
           description: Verification removed (or was not set)
@@ -897,37 +943,58 @@ components:
           description: True if this is a server-written service message (group events like creation, joins, roles) — content is readable text, never encrypted. Clients never send this flag.
           example: false
 
-    PublicKeyInfo:
+    DeviceKeyBundle:
+      type: object
+      required:
+        - devices
+      properties:
+        devices:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeviceKeyInfo'
+      description: Bundle of a user's devices with published E2E keys — every device gets its own sealed message-key copy
+
+    DeviceKeyInfo:
       type: object
       properties:
         username:
           type: string
-          description: Key owner
+          description: Device owner
           example: alex123
+        deviceId:
+          type: string
+          format: uuid
+          description: Client-generated device identifier
+          example: 9b2e...-...
         publicKey:
           type: string
-          description: Public identity key (base64)
+          description: Device identity public key (base64)
           example: MCowBQYDK2VuAyEA...
         fingerprint:
           type: string
           description: Key fingerprint (sha256, base64url) — basis of the safety number
           example: dB2fq81kOBo
+        label:
+          type: string
+          maxLength: 64
+          description: Optional human-readable device label
+          example: Рабочий ноутбук
         createdAt:
           type: string
           format: date-time
-          description: When the key was first published
+          description: When the device first published its key
           example: 2024-01-15T10:30:00
-        updatedAt:
+        lastSeenAt:
           type: string
           format: date-time
-          description: When the key was last replaced
+          description: When the device last refreshed its key
           example: 2024-01-15T10:30:00
         verified:
           type: boolean
           description: Whether the caller has verified this exact fingerprint
           example: true
 
-    PublicKeyUpsertRequest:
+    DeviceKeyUpsertRequest:
       type: object
       required:
         - publicKey
@@ -937,7 +1004,7 @@ components:
           type: string
           minLength: 32
           maxLength: 1024
-          description: Public identity key (base64)
+          description: Device identity public key (base64)
           example: MCowBQYDK2VuAyEA...
         fingerprint:
           type: string
@@ -945,6 +1012,11 @@ components:
           maxLength: 64
           description: Key fingerprint (sha256, base64url) — computed on client
           example: dB2fq81kOBo
+        label:
+          type: string
+          maxLength: 64
+          description: Optional human-readable device label
+          example: Рабочий ноутбук
 
     KeyVerifyRequest:
       type: object
@@ -963,8 +1035,13 @@ components:
       properties:
         username:
           type: string
-          description: Whose key is verified
+          description: Whose device key is verified
           example: alex123
+        deviceId:
+          type: string
+          format: uuid
+          description: Verified device
+          example: 9b2e...-...
         fingerprint:
           type: string
           description: Verified fingerprint

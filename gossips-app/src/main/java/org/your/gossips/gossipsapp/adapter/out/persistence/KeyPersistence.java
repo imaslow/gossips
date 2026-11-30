@@ -1,38 +1,55 @@
 package org.your.gossips.gossipsapp.adapter.out.persistence;
 
-import org.your.gossips.gossipsapp.adapter.out.model.StoredKey;
+import org.your.gossips.gossipsapp.adapter.out.model.StoredDevice;
 import org.your.gossips.gossipsapp.adapter.out.model.StoredKeyVerification;
 
+import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
- * Порт хранения публичных ключей E2E и их верификаций.
+ * Порт хранения публичных ключей E2E устройств и их верификаций.
  * Приватные ключи через этот порт не проходят — только опубликованные клиентом.
  */
 public interface KeyPersistence {
 
     /**
-     * Публикует (создаёт или заменяет) публичный ключ пользователя.
+     * Публикует (создаёт или заменяет) ключ устройства.
+     * Повторная публикация того же устройства обновляет ключ и lastSeenAt,
+     * createdAt сохраняется.
      */
-    StoredKey upsert(StoredKey key);
+    StoredDevice upsert(StoredDevice device);
 
     /**
-     * Опубликованный ключ пользователя, если есть.
+     * Все устройства пользователя с опубликованными ключами
+     * (в порядке первой публикации).
      */
-    Optional<StoredKey> findByUsername(String username);
+    List<StoredDevice> findByUsername(String username);
 
     /**
-     * Запись о верификации: кем, чей ключ, какой отпечаток.
+     * Конкретное устройство пользователя, если оно опубликовало ключ.
      */
-    Optional<StoredKeyVerification> findVerification(String verifierUsername, String verifiedUsername);
+    Optional<StoredDevice> findDevice(String username, UUID deviceId);
 
     /**
-     * Сохраняет (создаёт или заменяет) верификацию ключа.
+     * Удаляет устройство из директории. Идемпотентно — отсутствующее не ошибка.
      */
-    StoredKeyVerification upsertVerification(String verifierUsername, String verifiedUsername, String fingerprint);
+    void deleteDevice(String username, UUID deviceId);
+
+    /**
+     * Запись о верификации: кем, чьё устройство, какой отпечаток.
+     */
+    Optional<StoredKeyVerification> findVerification(
+            String verifierUsername, String verifiedUsername, UUID deviceId);
+
+    /**
+     * Сохраняет (создаёт или заменяет) верификацию ключа устройства.
+     */
+    StoredKeyVerification upsertVerification(
+            String verifierUsername, String verifiedUsername, UUID deviceId, String fingerprint);
 
     /**
      * Удаляет верификацию. Идемпотентно — отсутствующая верификация не ошибка.
      */
-    void deleteVerification(String verifierUsername, String verifiedUsername);
+    void deleteVerification(String verifierUsername, String verifiedUsername, UUID deviceId);
 }

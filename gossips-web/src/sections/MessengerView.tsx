@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LogOut, MessageSquareLock, MessagesSquare, Pencil, Plus, ShieldAlert, Users, X } from "lucide-react";
+import { LogOut, MessageSquareLock, MessagesSquare, MonitorSmartphone, Pencil, Plus, ShieldAlert, Users, X } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import { useAuth } from "@/hooks/use-auth";
 import ChatView from "@/sections/ChatView";
 import type { MembersTick, ReadTick, TypingTick } from "@/sections/ChatView";
 import ContactsView from "@/sections/ContactsView";
+import DevicesDialog from "@/sections/DevicesDialog";
 import ProfileDialog from "@/sections/ProfileDialog";
 
 /** Живое сообщение, пришедшее по WebSocket, для активного чата. */
@@ -61,6 +62,7 @@ export default function MessengerView() {
   const [realtimeError, setRealtimeError] = useState(false);
   const [tab, setTab] = useState<"chats" | "contacts">("chats");
   const [profileOpen, setProfileOpen] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(false);
   const [liveTyping, setLiveTyping] = useState<TypingTick | null>(null);
   const [liveRead, setLiveRead] = useState<ReadTick | null>(null);
   const [liveMembers, setLiveMembers] = useState<MembersTick | null>(null);
@@ -136,7 +138,11 @@ export default function MessengerView() {
             lastMessage: event.message.content,
             lastMessageAt: event.message.timestamp,
             lastMessageEncrypted: event.message.encrypted,
-            unreadCount: isActive ? existing.unreadCount : existing.unreadCount + 1,
+            // Свои сообщения (с другого устройства) непрочитанными не считаем
+            unreadCount:
+              isActive || event.message.username === usernameRef.current
+                ? existing.unreadCount
+                : existing.unreadCount + 1,
           };
           return [updated, ...list.filter((c) => c.id !== event.conversationId)];
         });
@@ -299,6 +305,9 @@ export default function MessengerView() {
             <MessageSquareLock className="size-5" aria-hidden />
           </div>
           <span className="flex-1 text-lg font-semibold tracking-tight">Gossips</span>
+          <Button variant="ghost" size="icon" onClick={() => setDevicesOpen(true)} aria-label="Мои устройства" title="Мои устройства">
+            <MonitorSmartphone className="size-4" aria-hidden />
+          </Button>
           <Button variant="ghost" size="icon" onClick={() => openNewDialog(true)} aria-label="Новый диалог" title="Новый диалог">
             <Plus className="size-4" aria-hidden />
           </Button>
@@ -411,6 +420,7 @@ export default function MessengerView() {
       </aside>
 
       <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} onSaved={refresh} />
+      <DevicesDialog open={devicesOpen} onOpenChange={setDevicesOpen} />
 
       {/* Область переписки */}
       {active ? (

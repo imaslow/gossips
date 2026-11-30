@@ -1,43 +1,57 @@
 package org.your.gossips.gossipsapp.service;
 
+import org.your.gossips.common.dto.DeviceKeyBundle;
+import org.your.gossips.common.dto.DeviceKeyInfo;
+import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.KeyVerifyRequest;
-import org.your.gossips.common.dto.PublicKeyInfo;
-import org.your.gossips.common.dto.PublicKeyUpsertRequest;
 import org.your.gossips.common.dto.VerificationInfo;
 
+import java.util.UUID;
+
 /**
- * Бизнес-логика директории публичных ключей E2E.
+ * Бизнес-логика директории публичных ключей устройств E2E.
  * Приватные ключи в сервисе никогда не появляются — только публикация/выдача публичных.
  */
 public interface KeyService {
 
     /**
-     * Публикует (создаёт или заменяет) публичный ключ пользователя.
-     * Замена ключа обнуляет чужие верификации этого ключа (меняется отпечаток).
+     * Публикует (создаёт или заменяет) ключ устройства пользователя.
+     * Повторная публикация того же устройства обновляет ключ и lastSeenAt.
+     * Замена ключа на устройстве обнуляет чужие верификации этого ключа
+     * (меняется отпечаток).
      */
-    PublicKeyInfo publish(String username, PublicKeyUpsertRequest request);
+    DeviceKeyInfo publishDevice(String username, UUID deviceId, DeviceKeyUpsertRequest request);
 
     /**
-     * Собственный опубликованный ключ.
+     * Связка устройств самого пользователя.
      *
-     * @throws org.your.gossips.gossipsapp.exception.KeyNotFoundException если ключ не опубликован
+     * @throws org.your.gossips.gossipsapp.exception.KeyNotFoundException если у пользователя нет устройств с ключами
      */
-    PublicKeyInfo getOwn(String username);
+    DeviceKeyBundle getOwnDevices(String username);
 
     /**
-     * Ключ пользователя с флагом verified — верифицировал ли caller именно этот отпечаток.
+     * Связка устройств пользователя с флагами verified — верифицировал ли caller
+     * именно этот отпечаток на каждом устройстве.
      *
-     * @throws org.your.gossips.gossipsapp.exception.KeyNotFoundException если пользователь не публиковал ключ
+     * @throws org.your.gossips.gossipsapp.exception.KeyNotFoundException если у пользователя нет устройств с ключами
      */
-    PublicKeyInfo getFor(String caller, String username);
+    DeviceKeyBundle getUserDevices(String caller, String username);
 
     /**
-     * Сохраняет верификацию ключа пользователя.
+     * Отзыв устройства: отправители перестают печатать копии ключа под него.
+     * Идемпотентно.
      */
-    VerificationInfo verify(String caller, String username, KeyVerifyRequest request);
+    void revokeDevice(String username, UUID deviceId);
 
     /**
-     * Удаляет верификацию ключа пользователя. Идемпотентно.
+     * Сохраняет верификацию ключа устройства пользователя.
+     *
+     * @throws org.your.gossips.gossipsapp.exception.KeyNotFoundException если устройства не существует
      */
-    void unverify(String caller, String username);
+    VerificationInfo verify(String caller, String username, UUID deviceId, KeyVerifyRequest request);
+
+    /**
+     * Удаляет верификацию ключа устройства. Идемпотентно.
+     */
+    void unverify(String caller, String username, UUID deviceId);
 }

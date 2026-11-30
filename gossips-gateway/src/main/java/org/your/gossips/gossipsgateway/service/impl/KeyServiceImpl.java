@@ -2,12 +2,15 @@ package org.your.gossips.gossipsgateway.service.impl;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.your.gossips.common.dto.DeviceKeyBundle;
+import org.your.gossips.common.dto.DeviceKeyInfo;
+import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.KeyVerifyRequest;
-import org.your.gossips.common.dto.PublicKeyInfo;
-import org.your.gossips.common.dto.PublicKeyUpsertRequest;
 import org.your.gossips.common.dto.VerificationInfo;
 import org.your.gossips.gossipsgateway.adapter.out.AppServiceClient;
 import org.your.gossips.gossipsgateway.service.KeyService;
+
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -16,27 +19,32 @@ public class KeyServiceImpl implements KeyService {
     private final AppServiceClient appClient;
 
     @Override
-    public PublicKeyInfo publish(String username, PublicKeyUpsertRequest request) {
-        return appClient.publishKey(username, request);
+    public DeviceKeyInfo publishDevice(String username, UUID deviceId, DeviceKeyUpsertRequest request) {
+        return appClient.publishDeviceKey(username, deviceId, request);
     }
 
     @Override
-    public PublicKeyInfo getOwn(String username) {
-        return appClient.getOwnKey(username);
+    public DeviceKeyBundle getOwnDevices(String username) {
+        return appClient.getOwnDevices(username);
     }
 
     @Override
-    public PublicKeyInfo getFor(String caller, String username) {
-        return appClient.getUserKey(caller, username);
+    public DeviceKeyBundle getUserDevices(String caller, String username) {
+        return appClient.getUserDeviceBundle(caller, username);
     }
 
     @Override
-    public VerificationInfo verify(String caller, String username, KeyVerifyRequest request) {
-        return appClient.verifyKey(caller, username, request);
+    public void revokeDevice(String username, UUID deviceId) {
+        appClient.revokeDevice(username, deviceId);
     }
 
     @Override
-    public void unverify(String caller, String username) {
-        appClient.unverifyKey(caller, username);
+    public VerificationInfo verify(String caller, String username, UUID deviceId, KeyVerifyRequest request) {
+        return appClient.verifyDeviceKey(caller, username, deviceId, request);
+    }
+
+    @Override
+    public void unverify(String caller, String username, UUID deviceId) {
+        appClient.unverifyDeviceKey(caller, username, deviceId);
     }
 }
