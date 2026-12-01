@@ -63,7 +63,7 @@ public class ConversationServiceImpl implements ConversationService {
         // сводки с историей клиент получает списком
         return conversationMapper.toDto(new ConversationSummary(
                 conversation.id(), peer, displayNameOf(peer), conversation.type(), conversation.title(),
-                conversation.createdAt(), null, null, false, 0));
+                conversation.createdAt(), null, null, null, false, 0));
     }
 
     @Override
@@ -90,7 +90,7 @@ public class ConversationServiceImpl implements ConversationService {
         sendSystemMessage(username, conversation.id(), "Группа «" + title + "» создана");
         return conversationMapper.toDto(new ConversationSummary(
                 conversation.id(), null, null, conversation.type(), conversation.title(),
-                conversation.createdAt(), null, null, false, 0));
+                conversation.createdAt(), null, null, null, false, 0));
     }
 
     @Override

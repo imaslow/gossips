@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { format } from "date-fns";
-import { ArrowLeft, Check, CheckCheck, History, Lock, ShieldAlert, ShieldCheck, Users } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, History, Users } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,11 +11,10 @@ import { ensureKeyMaterial, exportPublicKeyBase64, identityKeyHash } from "@/lib
 import type { X3dhPeerDevice } from "@/lib/crypto";
 import { decryptMessage, encryptGroupMessage, encryptPersonalMessage, hasSession, isGroupKeyDelivered, rotateGroupSenderKey, type PersonalRecipient } from "@/lib/e2e";
 import { myDeviceId } from "@/lib/device";
-import { fetchPeerBundle, fetchX3dhBundle, isFingerprintChanged, rememberFingerprint, requireMyDevices } from "@/lib/keys";
+import { fetchPeerBundle, fetchX3dhBundle, requireMyDevices } from "@/lib/keys";
 import type { Conversation, ConversationMember, DeviceKeyBundle, DeviceKeyInfo, Message, MessagesPage } from "@/lib/types";
 import type { LiveMessage } from "@/sections/MessengerView";
 import MembersDialog from "@/sections/MembersDialog";
-import VerifyKeyDialog from "@/sections/VerifyKeyDialog";
 
 /** Сообщение с расшифрованным текстом для отображения. */
 interface DisplayMessage extends Message {
@@ -76,8 +75,6 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const [nextBeforeId, setNextBeforeId] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [peerBundle, setPeerBundle] = useState<DeviceKeyBundle | null | undefined>(undefined);
-  /** Пара: связка ключей собеседника сменилась с момента последнего виденного нами. */
-  const [peerKeyChanged, setPeerKeyChanged] = useState(false);
   /** Группа: участники с отображаемыми именами (нужны и для шапки, и для подписей). */
   const [members, setMembers] = useState<ConversationMember[] | null>(null);
   /** Группа: устройства участников (username -> его связка). null — ещё грузим. */
@@ -88,7 +85,6 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [verifyOpen, setVerifyOpen] = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -106,30 +102,45 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     async (message: Message) => ({
       ...message,
       plain: message.encrypted
-        ? // E2E-группа: сообщения до нашего вступления шифровались без нашего ключа —
-          // расшифровка заведомо не удалась бы, показываем понятную заглушку-разметку границы
-          isGroupRef.current && myJoinedAtRef.current && message.timestamp < myJoinedAtRef.current
-          ? "🔒 Сообщение зашифровано до вашего вступления в группу"
-          : await decryptMessage(await ensureKeyMaterial(deviceId), message.content, {
-              isOwn: message.username === currentUsername,
-              username: currentUsername,
-              senderUsername: message.username,
-              deviceId,
-              groupId: isGroupRef.current ? conversation.id : undefined,
-            }).catch(() => "⚠ Не удалось расшифровать")
+        ? await decryptMessage(await ensureKeyMaterial(deviceId), message.content, {
+            isOwn: message.username === currentUsername,
+            username: currentUsername,
+            senderUsername: message.username,
+            deviceId,
+            groupId: isGroupRef.current ? conversation.id : undefined,
+          }).catch(() => "⚠ Не удалось расшифровать")
         : message.content,
     }),
     [currentUsername, deviceId],
   );
 
+  /**
+   * Группа: дата нашего вступления — до неё сообщения не расшифруются (ключ
+   * доставлен только состоявшимся участникам), их скрываем из ленты.
+   * Догоняем лениво: loadMessages/loadOlder/live-обработчик идут параллельно
+   * с загрузкой участников, ref ещё может быть пуст.
+   */
+  const ensureJoinedAt = useCallback(async () => {
+    if (!isGroupRef.current || myJoinedAtRef.current !== null) {
+      return;
+    }
+    const memberList = await api<ConversationMember[]>(`/api/conversations/${conversation.id}/members`);
+    myJoinedAtRef.current = memberList.find((m) => m.username === currentUsername)?.joinedAt ?? null;
+  }, [conversation.id, currentUsername]);
+
+  /** Сообщение старше нашего вступления в группу — не показываем. */
+  const isBeforeJoin = (message: Message): boolean =>
+    isGroupRef.current && myJoinedAtRef.current !== null && message.timestamp < myJoinedAtRef.current;
+
   const loadMessages = useCallback(async () => {
     setMessages(null);
     setNextBeforeId(null);
+    await ensureJoinedAt();
     const page = await api<MessagesPage>(`${MESSAGES_BASE(conversation.id)}?limit=${HISTORY_PAGE}`);
-    const decrypted: DisplayMessage[] = await Promise.all(page.messages.map(decryptOne));
+    const decrypted: DisplayMessage[] = await Promise.all(page.messages.filter((m) => !isBeforeJoin(m)).map(decryptOne));
     setMessages(decrypted);
     setNextBeforeId(page.nextBeforeId);
-  }, [conversation.id, decryptOne]);
+  }, [conversation.id, decryptOne, ensureJoinedAt]);
 
   // Для группы тянем участников и связки их устройств — без них не зашифровать
   /** Свежие данные по связкам участников (без записи в state — для отправки). */
@@ -182,14 +193,7 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     } else {
       const peer = conversation.peer ?? "";
       fetchPeerBundle(peer)
-        .then((bundle) => {
-          setPeerBundle(bundle);
-          const fingerprints = bundle?.devices.map((d) => d.fingerprint) ?? [];
-          setPeerKeyChanged(bundle !== null && isFingerprintChanged(peer, fingerprints));
-          if (bundle) {
-            rememberFingerprint(peer, fingerprints);
-          }
-        })
+        .then((bundle) => setPeerBundle(bundle))
         .catch(() => setPeerBundle(null));
     }
     // Помечаем прочитанным при открытии
@@ -210,7 +214,7 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
       const page = await api<MessagesPage>(
         `${MESSAGES_BASE(conversation.id)}?beforeId=${nextBeforeId}&limit=${HISTORY_PAGE}`,
       );
-      const older = await Promise.all(page.messages.map(decryptOne));
+      const older = await Promise.all(page.messages.filter((m) => !isBeforeJoin(m)).map(decryptOne));
       setMessages((prev) => {
         if (!prev) {
           return older;
@@ -248,6 +252,10 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     const incoming = liveMessage.message;
     let cancelled = false;
     void (async () => {
+      await ensureJoinedAt();
+      if (cancelled || isBeforeJoin(incoming)) {
+        return;
+      }
       const display = await decryptOne(incoming);
       if (cancelled) {
         return;
@@ -326,9 +334,6 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
       throw new Error("Собеседник не опубликовал ключ — отправка невозможна");
     }
     setPeerBundle(fresh);
-    const fingerprints = fresh.devices.map((d) => d.fingerprint);
-    setPeerKeyChanged(isFingerprintChanged(peer, fingerprints));
-    rememberFingerprint(peer, fingerprints);
     return fresh;
   };
 
@@ -457,24 +462,6 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="truncate font-medium">{title}</span>
-            {!isGroup && peerBundle && peerBundle.devices.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setVerifyOpen(true)}
-                className="shrink-0 rounded-full p-0.5 transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                aria-label={peerBundle.devices.every((d) => d.verified) ? "Все устройства верифицированы — подробности" : "Сообщения зашифрованы — верифицировать устройства"}
-                title={peerBundle.devices.every((d) => d.verified) ? "Все устройства верифицированы" : "Сообщения зашифрованы. Нажмите, чтобы сверить отпечатки"}
-              >
-                {peerBundle.devices.every((d) => d.verified) ? (
-                  <ShieldCheck className="size-4 text-primary" aria-hidden />
-                ) : (
-                  <Lock className="size-4 text-muted-foreground" aria-hidden />
-                )}
-              </button>
-            )}
-            {isGroup && (
-              <Lock className="size-4 shrink-0 text-muted-foreground" aria-hidden aria-label="Сообщения зашифрованы" />
-            )}
           </div>
           <span className="block truncate text-xs text-muted-foreground">
             {isGroup
@@ -498,23 +485,15 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
         )}
       </header>
 
-      {/* Предупреждения */}
-      {!isGroup && peerKeyChanged && (
-        <div className="flex items-center gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-700 dark:text-amber-400">
-          <ShieldAlert className="size-4 shrink-0" aria-hidden />
-          Ключ собеседника изменился. Сверьте safety number, прежде чем доверять новому ключу.
-        </div>
-      )}
+      {/* Предупреждения — нейтральные формулировки: про шифрование знают только разработчики */}
       {!isGroup && (peerBundle == null || peerBundle.devices.length === 0) && (
-        <div className="flex items-center gap-2 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
-          <ShieldAlert className="size-4 shrink-0" aria-hidden />
-          У собеседника нет опубликованных устройств — отправка недоступна, он ещё не входил с нового клиента.
+        <div className="border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+          Собеседник ещё не входил в мессенджер — отправка сообщений пока недоступна.
         </div>
       )}
       {isGroup && memberKeys !== null && missingKeys.length > 0 && (
-        <div className="flex items-center gap-2 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
-          <ShieldAlert className="size-4 shrink-0" aria-hidden />
-          Нет опубликованных устройств у: {missingKeys.join(", ")} — отправка в беседу недоступна.
+        <div className="border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+          {missingKeys.join(", ")} ещё не входил(и) в мессенджер — отправка в беседу пока недоступна.
         </div>
       )}
       {error && (
@@ -573,9 +552,6 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
                       ) : (
                         <Check className="size-3" aria-label="Доставлено" />
                       ))}
-                    {message.encrypted && (
-                      <Lock className="size-3" aria-label="зашифровано" />
-                    )}
                   </div>
                 </div>
               </div>
@@ -634,17 +610,6 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
             setMembersOpen(false);
             onLeft();
           }}
-        />
-      )}
-
-      {!isGroup && conversation.peer && (
-        <VerifyKeyDialog
-          open={verifyOpen}
-          onOpenChange={setVerifyOpen}
-          peer={conversation.peer}
-          peerTitle={title}
-          peerBundle={peerBundle ?? null}
-          onChanged={() => fetchPeerBundle(conversation.peer as string).then(setPeerBundle).catch(() => undefined)}
         />
       )}
     </div>

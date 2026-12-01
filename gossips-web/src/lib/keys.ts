@@ -14,15 +14,11 @@ import type {
   DeviceKeyInfo,
   PrekeyInfo,
   PrekeyPublishResult,
-  VerificationInfo,
   X3dhBundle,
 } from "./types";
 
 /** Итог синхронизации ключа устройства при входе. */
 export type KeySyncStatus = "published" | "unchanged" | "conflict";
-
-/** localStorage: последний виденный нами отпечаток ключа собеседника (детект смены). */
-const seenFingerprintKey = (username: string) => `gossips.seen-key.${username}`;
 
 /** localStorage: когда последний раз пополняли пул одноразовых prekeys устройства. */
 const prekeysToppedUpKey = (deviceId: string) => `gossips.prekeys.topped-up.${deviceId}`;
@@ -30,25 +26,6 @@ const prekeysToppedUpKey = (deviceId: string) => `gossips.prekeys.topped-up.${de
 /** Пополняем пул раз в сутки; пачка при каждом пополнении. */
 const PREKEYS_TOP_UP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const PREKEYS_BATCH_SIZE = 30;
-
-/** Стабильная подпись связки: отпечатки всех устройств отсортированы и склеены. */
-function bundleStamp(fingerprints: string[]): string {
-  return [...fingerprints].sort().join("|");
-}
-
-/**
- * Детект смены связки: true, если раньше мы видели для этого пользователя
- * другой набор отпечатков. Первый просмотр (кэша ещё нет) сменой не считается.
- */
-export function isFingerprintChanged(username: string, fingerprints: string[]): boolean {
-  const seen = localStorage.getItem(seenFingerprintKey(username));
-  return seen !== null && seen !== bundleStamp(fingerprints);
-}
-
-/** Запоминает отпечатки связки собеседника как последние виденные. */
-export function rememberFingerprint(username: string, fingerprints: string[]): void {
-  localStorage.setItem(seenFingerprintKey(username), bundleStamp(fingerprints));
-}
 
 /** Связка собственных устройств; null — на сервере устройств нет (404). */
 export async function fetchMyDevices(): Promise<DeviceKeyBundle | null> {
@@ -193,26 +170,4 @@ export async function fetchX3dhBundle(username: string, deviceId: string): Promi
     throw new Error("Подпись signed prekey в X3DH-бандле не сошлась — возможна подмена ключа");
   }
   return bundle;
-}
-
-/** Сохраняет верификацию отпечатка конкретного устройства собеседника. */
-export async function verifyPeerKey(
-  username: string,
-  deviceId: string,
-  fingerprint: string,
-): Promise<VerificationInfo> {
-  return api<VerificationInfo>(
-    `/api/keys/${encodeURIComponent(username)}/devices/${deviceId}/verify`,
-    {
-      method: "PUT",
-      body: { fingerprint },
-    },
-  );
-}
-
-/** Снимает верификацию устройства собеседника (идемпотентно). */
-export async function unverifyPeerKey(username: string, deviceId: string): Promise<void> {
-  await api(`/api/keys/${encodeURIComponent(username)}/devices/${deviceId}/verify`, {
-    method: "DELETE",
-  });
 }

@@ -777,6 +777,11 @@ components:
           nullable: true
           description: Time of the newest message (null if no messages yet)
           example: 2024-01-15T10:35:00
+        lastMessageSender:
+          type: string
+          nullable: true
+          description: Username of the newest message author (null if no messages yet)
+          example: alex123
         lastMessageEncrypted:
           type: boolean
           description: Whether the newest message is E2E-encrypted (ciphertext, not display text)

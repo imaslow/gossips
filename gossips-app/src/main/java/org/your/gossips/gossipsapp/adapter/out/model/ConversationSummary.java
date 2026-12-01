@@ -17,6 +17,7 @@ public record ConversationSummary(
         OffsetDateTime createdAt,
         String lastMessage,
         OffsetDateTime lastMessageAt,
+        String lastMessageSender,
         boolean lastMessageEncrypted,
         int unreadCount) {
 }

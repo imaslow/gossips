@@ -8,6 +8,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
+import { ensureKeyMaterial } from "@/lib/crypto";
+import { decryptMessage } from "@/lib/e2e";
+import { myDeviceId } from "@/lib/device";
 import { api, ApiError } from "@/lib/api";
 import { avatarStyle } from "@/lib/avatar";
 import { publishMyKey, syncMyKey } from "@/lib/keys";
@@ -30,12 +33,18 @@ export interface LiveMessage {
 /** Ключ sessionStorage для восстановления открытого чата после перезагрузки. */
 const ACTIVE_CONVERSATION_KEY = "gossips.activeConversation";
 
-/** Подпись под диалогом в списке: шифротекст не показываем. */
-function messagePreview(conversation: Conversation): string {
+/**
+ * Подпись под диалогом в списке. Шифротекст расшифровывается отдельно
+ * (previews) — здесь только выбор готового текста; сообщений нет — пустота.
+ */
+function messagePreview(conversation: Conversation, previews: Record<string, string>): string {
   if (conversation.lastMessage === null) {
-    return "Нет сообщений";
+    return "";
   }
-  return conversation.lastMessageEncrypted ? "🔒 Зашифрованное сообщение" : conversation.lastMessage;
+  if (!conversation.lastMessageEncrypted) {
+    return conversation.lastMessage;
+  }
+  return previews[conversation.id] ?? "Сообщение";
 }
 
 /**
@@ -45,6 +54,8 @@ function messagePreview(conversation: Conversation): string {
 export default function MessengerView() {
   const { session, logout } = useAuth();
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
+  /** Расшифрованные превью последних сообщений (id диалога -> текст). */
+  const [previews, setPreviews] = useState<Record<string, string>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
   const [active, setActive] = useState<Conversation | null>(null);
   const [newOpen, setNewOpen] = useState(false);
@@ -77,6 +88,8 @@ export default function MessengerView() {
   const username = session?.username ?? "";
   const usernameRef = useRef(username);
   usernameRef.current = username;
+  /** device_id этого браузера — расшифровка превью строго по нему. */
+  const deviceId = myDeviceId();
 
   /** Событие от второй стороны: в pair — от собеседника, в группе — от любого другого участника. */
   const isFromOtherSide = (eventUsername: string): boolean => {
@@ -94,6 +107,43 @@ export default function MessengerView() {
       .then(setConversations)
       .catch(() => setLoadError("Не удалось загрузить диалоги"));
   }, []);
+
+  // Расшифровка превью последних сообщений для списка чатов.
+  // Тот же decryptMessage, что и в ленте (с кэшем плейнтекстов), — открывать
+  // каждый чат ради подписи не нужно. Падение расшифровки: нейтральная заглушка.
+  useEffect(() => {
+    if (!conversations) {
+      return;
+    }
+    let cancelled = false;
+    const encrypted = conversations.filter(
+      (c) => c.lastMessageEncrypted && c.lastMessage !== null && c.lastMessageSender !== null,
+    );
+    void (async () => {
+      const material = await ensureKeyMaterial(deviceId).catch(() => null);
+      if (cancelled || !material) {
+        return;
+      }
+      const entries = await Promise.all(
+        encrypted.map(async (c) => {
+          const plain = await decryptMessage(material, c.lastMessage as string, {
+            isOwn: c.lastMessageSender === usernameRef.current,
+            username: usernameRef.current,
+            senderUsername: c.lastMessageSender as string,
+            deviceId,
+            groupId: c.type === "group" ? c.id : undefined,
+          }).catch(() => "Сообщение");
+          return [c.id, plain] as const;
+        }),
+      );
+      if (!cancelled) {
+        setPreviews((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [conversations, deviceId]);
 
   // Realtime: новые сообщения прилетают по WebSocket без рефетча
   useEffect(() => {
@@ -137,6 +187,7 @@ export default function MessengerView() {
             ...existing,
             lastMessage: event.message.content,
             lastMessageAt: event.message.timestamp,
+            lastMessageSender: event.message.username,
             lastMessageEncrypted: event.message.encrypted,
             // Свои сообщения (с другого устройства) непрочитанными не считаем
             unreadCount:
@@ -391,7 +442,7 @@ export default function MessengerView() {
                       )}
                     </div>
                     <p className="truncate text-sm text-muted-foreground">
-                      {messagePreview(conversation)}
+                      {messagePreview(conversation, previews)}
                     </p>
                   </div>
                 </button>

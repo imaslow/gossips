@@ -137,6 +137,12 @@ public class ConversationRepository implements ConversationPersistence {
                 .orderBy(MESSAGES.CREATED_AT.desc(), MESSAGES.ID.desc())
                 .limit(1)
                 .asField("lastMessageEncrypted");
+        Field<String> lastMessageSender = dsl.select(MESSAGES.USERNAME)
+                .from(MESSAGES)
+                .where(MESSAGES.CONVERSATION_ID.eq(CONVERSATIONS.ID))
+                .orderBy(MESSAGES.CREATED_AT.desc(), MESSAGES.ID.desc())
+                .limit(1)
+                .asField("lastMessageSender");
         Field<Integer> unreadCount = dsl.selectCount()
                 .from(MESSAGES)
                 .where(MESSAGES.CONVERSATION_ID.eq(CONVERSATIONS.ID))
@@ -153,6 +159,7 @@ public class ConversationRepository implements ConversationPersistence {
                         CONVERSATIONS.CREATED_AT,
                         lastMessage,
                         lastMessageAt,
+                        lastMessageSender,
                         lastMessageEncrypted,
                         unreadCount)
                 .from(CONVERSATIONS)
@@ -222,11 +229,13 @@ public class ConversationRepository implements ConversationPersistence {
 
     @Override
     public int countAdmins(UUID conversationId) {
-        // Агрегат без GROUP BY возвращает ровно одну строку — fetchSingle (не null), а не fetchOne
-        return dsl.selectCount()
+        // Агрегат без GROUP BY возвращает ровно одну строку (fetchSingle, а не fetchOne),
+        // а COUNT(*) семантически не NULL — дефолт 0 гасит @Nullable-аннотацию jOOQ.
+        Integer count = dsl.selectCount()
                 .from(CONVERSATION_MEMBERS)
                 .where(CONVERSATION_MEMBERS.CONVERSATION_ID.eq(conversationId))
                 .and(CONVERSATION_MEMBERS.ROLE.eq(ConversationAttributes.Roles.ADMIN))
-                .fetchSingle(0, int.class);
+                .fetchSingle(0, Integer.class);
+        return count == null ? 0 : count;
     }
 }

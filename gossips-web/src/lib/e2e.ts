@@ -427,7 +427,12 @@ export async function encryptPersonalMessage(
     await saveSession7Record(recipient.username, recipient.deviceId, record);
   }
   const payload: MessagePayloadV7 = { v: 7, sd: myDeviceId, ik, boxes };
-  return toBase64(new TextEncoder().encode(JSON.stringify(payload)));
+  const encoded = toBase64(new TextEncoder().encode(JSON.stringify(payload)));
+  // Своя копия: на устройстве-отправителе расшифровать её нельзя (initiator не
+  // может rewind свою же send-цепочку), а читать приходится — превью в списке
+  // чатов и история после перезагрузки. Плейнтекст известен при отправке — кэшируем.
+  await cachePlaintext(await contentHashHex(encoded), plaintext);
+  return encoded;
 }
 
 /**
@@ -487,7 +492,11 @@ export async function encryptGroupMessage(
     ct: sealed.ct,
     ...(dist && Object.keys(dist).length > 0 ? { dist } : {}),
   };
-  return toBase64(new TextEncoder().encode(JSON.stringify(payload)));
+  const encoded = toBase64(new TextEncoder().encode(JSON.stringify(payload)));
+  // Своя копия группового сообщения на устройстве-отправителе читается из кэша
+  // плейнтекстов (превью в списке чатов, история после перезагрузки).
+  await cachePlaintext(await contentHashHex(encoded), plaintext);
+  return encoded;
 }
 
 /** Первое поколение ключа отправителя на группу (gen=0). */

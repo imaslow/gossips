@@ -30,7 +30,9 @@ export interface Conversation {
   createdAt: string;
   lastMessage: string | null;
   lastMessageAt: string | null;
-  /** true — lastMessage это шифротекст, показываем заглушку, а не base64. */
+  /** Логин автора последнего сообщения (null если сообщений ещё нет). */
+  lastMessageSender: string | null;
+  /** true — lastMessage это шифротекст, расшифровываем для превью. */
   lastMessageEncrypted: boolean;
   unreadCount: number;
 }
@@ -136,17 +138,6 @@ export interface X3dhBundle {
   signingKey: string;
   signedPrekey: SignedPrekey;
   oneTimePrekey: OneTimePrekey | null;
-}
-
-export interface KeyVerifyRequest {
-  fingerprint: string;
-}
-
-export interface VerificationInfo {
-  username: string;
-  deviceId: string;
-  fingerprint: string;
-  verifiedAt: string;
 }
 
 export interface MessagesPage {
