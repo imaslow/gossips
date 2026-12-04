@@ -1,8 +1,15 @@
 package org.your.gossips.gossipsgateway.adapter.in;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import org.your.gossips.common.ApiPaths;
+import org.your.gossips.common.dto.AttachmentRef;
 import org.your.gossips.common.dto.AuthResponse;
 import org.your.gossips.common.dto.Contact;
 import org.your.gossips.common.dto.ContactAddRequest;
@@ -26,14 +33,19 @@ import org.your.gossips.common.dto.PrekeyPublishRequest;
 import org.your.gossips.common.dto.PrekeyPublishResult;
 import org.your.gossips.common.dto.X3dhBundle;
 import org.your.gossips.common.dto.UserCredentials;
+import org.your.gossips.gossipsgateway.adapter.out.DownloadedAttachment;
 import org.your.gossips.gossipsgateway.api.GatewayAuthApi;
 import org.your.gossips.gossipsgateway.service.AccessService;
+import org.your.gossips.gossipsgateway.service.AttachmentService;
 import org.your.gossips.gossipsgateway.service.AuthService;
 import org.your.gossips.gossipsgateway.service.ContactService;
 import org.your.gossips.gossipsgateway.service.ConversationService;
 import org.your.gossips.gossipsgateway.service.KeyService;
 import org.your.gossips.gossipsgateway.service.ProfileService;
 
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 
@@ -48,6 +60,7 @@ public class GatewayController implements GatewayAuthApi {
     private final AccessService accessService;
     private final AuthService authService;
     private final ConversationService conversationService;
+    private final AttachmentService attachmentService;
     private final ContactService contactService;
     private final KeyService keyService;
     private final ProfileService profileService;
@@ -110,6 +123,41 @@ public class GatewayController implements GatewayAuthApi {
                                                                 String authorization) {
         return ResponseEntity.ok(conversationService.sendMessage(
                 accessService.requireUsername(authorization), conversationId, messageRequest));
+    }
+
+    @Override
+    public ResponseEntity<AttachmentRef> gatewayUploadAttachment(UUID conversationId, MultipartFile file,
+                                                                 String authorization) {
+        try {
+            String originalName = file.getOriginalFilename();
+            String fileName = originalName == null || originalName.isBlank()
+                    ? ApiPaths.Attachments.DEFAULT_FILE_NAME
+                    : originalName;
+            String contentType = file.getContentType();
+            String mimeType = contentType == null || contentType.isBlank()
+                    ? ApiPaths.Attachments.DEFAULT_MIME_TYPE
+                    : contentType;
+            return ResponseEntity.ok(attachmentService.upload(
+                    accessService.requireUsername(authorization), conversationId, fileName, mimeType, file.getBytes()));
+        } catch (IOException e) {
+            throw new IllegalArgumentException(ApiPaths.Attachments.UPLOAD_READ_ERROR);
+        }
+    }
+
+    @Override
+    public ResponseEntity<Resource> gatewayDownloadAttachment(UUID conversationId, UUID attachmentId,
+                                                              String authorization) {
+        DownloadedAttachment attachment = attachmentService.download(
+                accessService.requireUsername(authorization), conversationId, attachmentId);
+        String encodedName = URLEncoder.encode(attachment.fileName(), StandardCharsets.UTF_8).replace("+", "%20");
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .contentLength(attachment.body().length)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + encodedName)
+                .header(ApiPaths.AttachmentHeaders.FILE_NAME, attachment.fileName())
+                .header(ApiPaths.AttachmentHeaders.MIME_TYPE, attachment.mimeType())
+                .header(ApiPaths.AttachmentHeaders.FILE_SIZE, String.valueOf(attachment.size()))
+                .body(new ByteArrayResource(attachment.body()));
     }
 
     @Override

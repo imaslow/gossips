@@ -11,6 +11,13 @@
  * Групповые сообщения (v=6, Sender Keys): своя HMAC-цепочка на группу,
  * дистрибуция ключа через dist один раз, ротация при смене состава.
  *
+ * Восстановление после рассинхрона: повторный X3DH-init от того же identity
+ * при живой сессии принимается как новая сессия (отправитель потерял свою
+ * половину и начал заново); приём бокса без init при отсутствующей сессии
+ * или утеря приватника опубликованного prekey включает self-heal устройства —
+ * отзыв текущего устройства и публикация связки под новым deviceId, чтобы
+ * отправители выполнили X3DH-init (см. healMyDevice).
+ *
  * Legacy-расшифровка v=1..v=6 сохранена — история читается после обновлений.
  */
 
@@ -39,6 +46,8 @@ import {
   idbDelete,
 } from "./crypto";
 import type { DeviceKeyMaterial, X3dhPeerDevice } from "./crypto";
+import { myDeviceId, rotateDeviceId } from "./device";
+import { publishMyKey, revokeDevice } from "./keys";
 
 // ---------- Кэш расшифрованных текстов ----------
 
@@ -201,6 +210,45 @@ async function saveSessionRecord(username: string, deviceId: string, record: Ses
   await idbPut(sessionRecordKey(username, deviceId), record);
 }
 
+// ---------- Self-heal устройства ----------
+
+/**
+ * Опубликованная связка устройства и его локальный ключевой материал разъехались
+ * (утерян приватник опубликованного одноразового prekey; отправитель ведёт
+ * ratchet-сессию, которой в нашем хранилище нет). Приём безвозвратно сломан:
+ * каждое новое сообщение не расшифруется ни с eph, ни без. Чиним сами —
+ * отзываем текущее устройство и публикуем связку под НОВЫМ deviceId: у
+ * отправителей появится устройство без сессии, они выполнят X3DH-init,
+ * переписка продолжится. Одно сообщение-детонатор останется непрочитанным.
+ * Перезагрузка страницы после публикации — контекст (deviceId, сессии) подхватит
+ * новый идентификатор целиком.
+ */
+let healInFlight: Promise<void> | null = null;
+
+function healMyDevice(reason: string): void {
+  if (healInFlight) {
+    return;
+  }
+  healInFlight = (async () => {
+    const oldDeviceId = myDeviceId();
+    console.warn(`e2e: self-heal устройства (${reason}): отзыв ${oldDeviceId}, публикация нового`);
+    rotateDeviceId();
+    try {
+      await revokeDevice(oldDeviceId);
+    } catch (e) {
+      console.warn("e2e: прежнее устройство не отозвано (продолжаем)", e);
+    }
+    try {
+      await publishMyKey({ forcePrekeys: true });
+    } catch (e) {
+      console.error("e2e: публикация нового устройства не удалась", e);
+      healInFlight = null;
+      return;
+    }
+    setTimeout(() => location.reload(), 1500);
+  })();
+}
+
 // ---------- Сессии DH ratchet (v=7) ----------
 
 /** Пропущенный ключ цепочки: MK, зашитый по (rk эпохи, индекс) — для out-of-order. */
@@ -275,6 +323,22 @@ export async function hasSession(
 ): Promise<boolean> {
   const record = await loadSession7Record(username, deviceId);
   return myIdentityHash in record.byIk;
+}
+
+/**
+ * Identity-ключ пира, на который создана наша v=7-сессия с устройством;
+ * null — сессии нет. Отправитель сверяет его со свежей связкой: смена identity
+ * под прежним deviceId (пересоздание ключей получателя) делает сессию мёртвой
+ * — без сверки отправитель слал бы продолжение ratchet на старые ключи, а
+ * получатель не смог бы расшифровать (нет сессии, в боксе нет X3DH-init).
+ */
+export async function sessionPeerIdentity(
+  username: string,
+  deviceId: string,
+  myIdentityHash: string,
+): Promise<string | null> {
+  const record = await loadSession7Record(username, deviceId);
+  return record.byIk[myIdentityHash]?.peerIdentityKey ?? null;
 }
 
 // ---------- Sender Keys групп ----------
@@ -373,7 +437,14 @@ export async function encryptPersonalMessage(
   const boxes: V7Box[] = [];
   for (const recipient of recipients) {
     const record = await loadSession7Record(recipient.username, recipient.deviceId);
-    let state = record.byIk[myHash];
+    // Сессия, созданная на иную identity пира (он пересоздал ключи под прежним
+    // deviceId), мертва: продолжать её цепочку бессмысленно — пир не расшифрует.
+    // Свежий бандл в получателе — сигнал пересоздать сессию через X3DH-init.
+    const stored = record.byIk[myHash];
+    let state: Session7State | undefined =
+      stored && (!recipient.bundle || stored.peerIdentityKey === recipient.bundle.identityKey)
+        ? stored
+        : undefined;
     if (!state) {
       if (!recipient.bundle) {
         throw new Error(`Нет сессии и нет бандла для устройства ${recipient.deviceId}`);
@@ -670,6 +741,12 @@ async function decryptV7Box(
   // при этом не расшифруется — редчайший случай, дальше переписка едина).
   const isRaceInit = !!state && state.rkRecvPub === null && !!box.eph;
   if (!state) {
+    // Бокс без X3DH-init при отсутствующей сессии: отправитель ведёт ratchet,
+    // которого у нас нет (сессия утеряна/не создалась). Его следующие сообщения
+    // будут такими же — self-heal: новое устройство заставит его сделать init.
+    if (!box.eph) {
+      healMyDevice("бокс без X3DH-init при отсутствующей сессии");
+    }
     state = await v7ReceiveInit(material, context, payload, box);
   } else if (isRaceInit) {
     const myIdentityPub = await exportPublicKeyBase64(material.identity);
@@ -678,6 +755,13 @@ async function decryptV7Box(
     } else {
       throw new Error("Гонка инициализации: сессия установлена нашим init, чужой init проигнорирован");
     }
+  } else if (box.eph) {
+    // Повторный X3DH-init от того же identity при живой сессии: отправитель
+    // потерял свою половину сессии и начал X3DH заново (его send-слот пуст, а
+    // наш receive-слот жив). Принимаем init как новую сессию: продолжение
+    // старой корня мы всё равно не расшифруем, а ветка ротации ниже вычислила
+    // бы ключи из устаревшего корня (AES-GCM-падение на каждом сообщении).
+    state = await v7ReceiveInit(material, context, payload, box);
   } else if (state.rkRecvPub === null) {
     // Первый ответ пира: ротация корня на DH(RK_A, rk пира), затем свежая пара.
     const dhOut = await dhRatchet(state.rkSendPriv, box.rk);
@@ -739,6 +823,14 @@ async function v7ReceiveInit(
     ik: payload.ik,
     eph: box.eph,
     opk: box.opk,
+  }).catch((e: unknown) => {
+    // Сервер выдал отправителю наш одноразовый prekey, а приватника его нет в
+    // локальном пуле: опубликованная связка битая. Self-heal — новое устройство,
+    // свежий пул; сообщение-детонатор не расшифруется (это уже невозможно).
+    if (e instanceof Error && e.message.includes("Приватник одноразового prekey")) {
+      healMyDevice("приватник опубликованного prekey утерян");
+    }
+    throw e;
   });
   const root1 = await ratchet7RootKdf(sk, await dhRatchet(material.signedPrekey.privateKey, box.rk));
   const ckRecv = await ratchet7ChainKey(root1);

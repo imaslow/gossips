@@ -309,6 +309,104 @@ paths:
         '403':
           description: Not a conversation member
 
+  /api/conversations/{conversationId}/attachments:
+    post:
+      tags:
+        - Attachments
+      summary: Upload message attachment (encrypted)
+      description: >
+        Stores the encrypted file body for a conversation. The client encrypts
+        the file itself (AES-GCM with a random file key) — the server only sees
+        ciphertext. Author is taken from the X-Username header. Only conversation members.
+      operationId: uploadAttachment
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Attachment stored
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentRef'
+        '403':
+          description: Not a conversation member
+        '413':
+          description: File too large
+
+  /api/conversations/{conversationId}/attachments/{attachmentId}:
+    get:
+      tags:
+        - Attachments
+      summary: Download message attachment (encrypted)
+      description: >
+        Returns the encrypted file body. Original name, MIME type and plaintext
+        size are returned in X-File-Name / X-Mime-Type / X-File-Size headers —
+        the client decrypts and restores the file. Only conversation members.
+      operationId: downloadAttachment
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Encrypted attachment body
+          headers:
+            X-File-Name:
+              schema:
+                type: string
+            X-Mime-Type:
+              schema:
+                type: string
+            X-File-Size:
+              schema:
+                type: integer
+                format: int64
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '403':
+          description: Not a conversation member
+        '404':
+          description: Attachment not found
+
   /api/contacts:
     get:
       tags:
@@ -791,6 +889,29 @@ components:
           description: Number of unread messages from other members
           example: 3
       description: 1-on-1 or group conversation
+
+    AttachmentRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Attachment unique identifier (referenced from the encrypted message content)
+          example: 550e8400-e29b-41d4-a716-446655440000
+        fileName:
+          type: string
+          description: Original file name
+          example: photo.png
+        mimeType:
+          type: string
+          description: Original MIME type
+          example: image/png
+        size:
+          type: integer
+          format: int64
+          description: Ciphertext size in bytes
+          example: 18234
+      description: Reference to a stored encrypted attachment
 
     Contact:
       type: object

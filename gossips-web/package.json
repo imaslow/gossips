@@ -12,7 +12,10 @@
     "test:e2e:multi-device": "node e2e/multi-device.cjs",
     "test:e2e:group-multi-device": "node e2e/group-multi-device.cjs",
     "test:e2e:group-sender-keys": "node e2e/group-sender-keys.cjs",
-    "test:e2e:dh-ratchet": "node e2e/dh-ratchet.cjs"
+    "test:e2e:dh-ratchet": "node e2e/dh-ratchet.cjs",
+    "test:e2e:attachments": "node e2e/attachments.cjs",
+    "test:e2e:tab-leader": "node e2e/tab-leader.cjs",
+    "test:e2e:self-heal": "node e2e/self-heal.cjs"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.0",
@@ -48,6 +51,7 @@
     "cmdk": "^1.1.1",
     "date-fns": "^4.1.0",
     "embla-carousel-react": "^8.6.0",
+    "heic-to": "^1.6.7",
     "input-otp": "^1.4.2",
     "lucide-react": "^0.562.0",
     "next-themes": "^0.4.6",

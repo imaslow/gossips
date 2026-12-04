@@ -4,6 +4,12 @@ server:
 spring:
   application:
     name: gossips-gateway
+  servlet:
+    multipart:
+      # Зеркалим лимиты app: принимаем upload, но не даём servlet-стеку
+      # съесть тело больше backstop-размера
+      max-file-size: 21MB
+      max-request-size: 25MB
 
 gossips:
   clients:

@@ -405,6 +405,106 @@ paths:
         '503':
           description: App service unavailable
 
+  /api/conversations/{conversationId}/attachments:
+    post:
+      tags:
+        - GatewayAuth
+      summary: Upload message attachment (encrypted)
+      description: Stores the client-encrypted file body; forwards to app service
+      operationId: gatewayUploadAttachment
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Attachment stored
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentRef'
+        '401':
+          description: Invalid or missing token
+        '403':
+          description: Caller is not a conversation member
+        '503':
+          description: App service unavailable
+
+  /api/conversations/{conversationId}/attachments/{attachmentId}:
+    get:
+      tags:
+        - GatewayAuth
+      summary: Download message attachment (encrypted)
+      description: Returns the encrypted file body; metadata in X-File-Name / X-Mime-Type / X-File-Size headers
+      operationId: gatewayDownloadAttachment
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Encrypted attachment body
+          headers:
+            X-File-Name:
+              schema:
+                type: string
+            X-Mime-Type:
+              schema:
+                type: string
+            X-File-Size:
+              schema:
+                type: integer
+                format: int64
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Invalid or missing token
+        '403':
+          description: Not a conversation member
+        '404':
+          description: Attachment not found
+        '503':
+          description: App service unavailable
+
   /api/conversations/{conversationId}/read:
     post:
       tags:
@@ -1346,6 +1446,11 @@ components:
           nullable: true
           description: Time of the newest message (null if no messages yet)
           example: 2024-01-15T10:35:00
+        lastMessageSender:
+          type: string
+          nullable: true
+          description: Username of the newest message author (null if no messages yet)
+          example: alex123
         lastMessageEncrypted:
           type: boolean
           description: Whether the newest message is E2E-encrypted (ciphertext, not display text)
@@ -1354,6 +1459,29 @@ components:
           type: integer
           description: Number of unread messages from other members
           example: 3
+
+    AttachmentRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Attachment unique identifier (referenced from the encrypted message content)
+          example: 550e8400-e29b-41d4-a716-446655440000
+        fileName:
+          type: string
+          description: Original file name
+          example: photo.png
+        mimeType:
+          type: string
+          description: Original MIME type
+          example: image/png
+        size:
+          type: integer
+          format: int64
+          description: Ciphertext size in bytes
+          example: 18234
+      description: Reference to a stored encrypted attachment
 
     ConversationCreateRequest:
       type: object

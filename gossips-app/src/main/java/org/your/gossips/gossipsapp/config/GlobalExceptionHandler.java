@@ -11,6 +11,7 @@ import org.your.gossips.common.exception.ErrorCode;
 import org.your.gossips.common.exception.ErrorMessages;
 import org.your.gossips.common.exception.ErrorResponse;
 import org.your.gossips.gossipsapp.exception.AccessDeniedException;
+import org.your.gossips.gossipsapp.exception.AttachmentNotFoundException;
 import org.your.gossips.gossipsapp.exception.KeyNotFoundException;
 import org.your.gossips.gossipsapp.exception.LastAdminException;
 
@@ -26,6 +27,13 @@ public class GlobalExceptionHandler {
     /** Ресурс не найден (ключ не опубликован и т.п.). */
     @ExceptionHandler(KeyNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleNotFound(KeyNotFoundException ex) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(ErrorResponse.of(ErrorCode.NOT_FOUND, ex.getMessage()));
+    }
+
+    /** Вложение не найдено. */
+    @ExceptionHandler(AttachmentNotFoundException.class)
+    public ResponseEntity<ErrorResponse> handleAttachmentNotFound(AttachmentNotFoundException ex) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(ErrorResponse.of(ErrorCode.NOT_FOUND, ex.getMessage()));
     }

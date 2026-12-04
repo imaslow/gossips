@@ -1,15 +1,30 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { format } from "date-fns";
-import { ArrowLeft, Check, CheckCheck, History, Users } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, History, Paperclip, Users } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { api } from "@/lib/api";
+import {
+  attachmentTooLargeMessage,
+  buildAttachmentMessage,
+  encryptAttachment,
+  JPEG_MIME_TYPE,
+  MAX_ATTACHMENT_BYTES,
+  parseAttachmentText,
+  requiresTranscode,
+  resolveAttachment,
+  resolveAttachmentMime,
+  transcodeHeifToJpeg,
+  uploadAttachment,
+  type AttachmentMeta,
+  type ResolvedAttachment,
+} from "@/lib/attachments";
 import { avatarStyle } from "@/lib/avatar";
 import { ensureKeyMaterial, exportPublicKeyBase64, identityKeyHash } from "@/lib/crypto";
 import type { X3dhPeerDevice } from "@/lib/crypto";
-import { decryptMessage, encryptGroupMessage, encryptPersonalMessage, hasSession, isGroupKeyDelivered, rotateGroupSenderKey, type PersonalRecipient } from "@/lib/e2e";
+import { decryptMessage, encryptGroupMessage, encryptPersonalMessage, isGroupKeyDelivered, rotateGroupSenderKey, sessionPeerIdentity, type PersonalRecipient } from "@/lib/e2e";
 import { myDeviceId } from "@/lib/device";
 import { fetchPeerBundle, fetchX3dhBundle, requireMyDevices } from "@/lib/keys";
 import type { Conversation, ConversationMember, DeviceKeyBundle, DeviceKeyInfo, Message, MessagesPage } from "@/lib/types";
@@ -19,6 +34,57 @@ import MembersDialog from "@/sections/MembersDialog";
 /** Сообщение с расшифрованным текстом для отображения. */
 interface DisplayMessage extends Message {
   plain: string;
+}
+
+/** Пузырь вложения: расшифровывает тело по file key из plaintext сообщения. */
+function AttachmentView({
+  conversationId,
+  meta,
+  own,
+}: {
+  conversationId: string;
+  meta: AttachmentMeta;
+  own: boolean;
+}) {
+  const [resolved, setResolved] = useState<ResolvedAttachment | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    resolveAttachment(conversationId, meta)
+      .then((r) => !cancelled && setResolved(r))
+      .catch(() => !cancelled && setFailed(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, meta]);
+
+  if (failed) {
+    return <span className="text-sm opacity-80">Не удалось открыть вложение</span>;
+  }
+  if (!resolved) {
+    return <span className="text-sm opacity-70">Загрузка вложения…</span>;
+  }
+  if (resolved.image) {
+    // Клик — открыть оригинал в новой вкладке (blob URL)
+    return (
+      <a href={resolved.url} target="_blank" rel="noreferrer">
+        <img src={resolved.url} alt={meta.n} className="max-h-72 max-w-full rounded-lg" />
+      </a>
+    );
+  }
+  return (
+    <a
+      href={resolved.url}
+      download={meta.n}
+      className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm underline underline-offset-2 ${
+        own ? "bg-primary-foreground/15" : "bg-background/60"
+      }`}
+    >
+      <Paperclip className="size-4 shrink-0" aria-hidden />
+      <span className="truncate">{meta.n}</span>
+    </a>
+  );
 }
 
 /** Тик «печатает» — каждый TYPING-событие от собеседника инкрементит seq. */
@@ -91,6 +157,8 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const scrollAdjust = useRef(0);
   const lastTypingSent = useRef(0);
   const typingTimer = useRef<number | null>(null);
+  /** Скрытый input выбора файла — открывается кнопкой скрепки. */
+  const fileInputRef = useRef<HTMLInputElement>(null);
   /** Группа и момент нашего вступления — нужны decryptOne для границы истории (без ре-рендер эффектов). */
   const isGroupRef = useRef(isGroup);
   isGroupRef.current = isGroup;
@@ -108,7 +176,10 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
             senderUsername: message.username,
             deviceId,
             groupId: isGroupRef.current ? conversation.id : undefined,
-          }).catch(() => "⚠ Не удалось расшифровать")
+          }).catch((e) => {
+            console.warn(`decrypt failed: sender=${message.username} id=${message.id}`, e);
+            return "⚠ Не удалось расшифровать";
+          })
         : message.content,
     }),
     [currentUsername, deviceId],
@@ -366,9 +437,11 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   };
 
   /**
-   * Получатели личного сообщения (v=5): все устройства собеседника и вся своя
-   * связка. Бандл X3DH тянем только для устройств без ratchet-сессии — сессия
-   * есть, значит ключи цепочки уже согласованы и prekey не нужен.
+   * Получатели личного сообщения (v=7): все устройства собеседника и вся своя
+   * связка. Бандл X3DH тянем для устройств без ratchet-сессии И для сессий,
+   * созданных на иную identity: собеседник мог пересоздать ключи под прежним
+   * deviceId — тогда сессия мёртва, а без eph-реинициализации получатель
+   * сообщение не расшифрует вовсе.
    */
   const buildPersonalRecipients = async (
     material: Awaited<ReturnType<typeof ensureKeyMaterial>>,
@@ -381,13 +454,17 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
       ...(await requireMyDevices()).map((d) => ({ username: me, device: d })),
     ];
     return Promise.all(
-      candidates.map(async ({ username, device }) => ({
-        username,
-        deviceId: device.deviceId,
-        bundle: (await hasSession(username, device.deviceId, myHash))
-          ? undefined
-          : bundleToPeerDevice(await fetchX3dhBundle(username, device.deviceId)),
-      })),
+      candidates.map(async ({ username, device }) => {
+        const storedIk = await sessionPeerIdentity(username, device.deviceId, myHash);
+        const sessionValid = storedIk !== null && storedIk === device.publicKey;
+        return {
+          username,
+          deviceId: device.deviceId,
+          bundle: sessionValid
+            ? undefined
+            : bundleToPeerDevice(await fetchX3dhBundle(username, device.deviceId)),
+        };
+      }),
     );
   };
 
@@ -444,6 +521,87 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
       setError(e instanceof Error ? e.message : "Не удалось отправить сообщение");
     } finally {
       setSending(false);
+    }
+  };
+
+  /** Вложение: файл шифруется случайным file key, тело грузится на сервер, ссылка едёт обычным E2E-сообщением. */
+  const sendFile = async (file: File) => {
+    if (!ready || sending) {
+      return;
+    }
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      setError(attachmentTooLargeMessage());
+      return;
+    }
+    setSending(true);
+    setError(null);
+    try {
+      const material = await ensureKeyMaterial(deviceId);
+      // HEIC/HEIF: конвертируем в JPEG, чтобы собеседник на Chrome/Yandex
+      // увидел картинку, а не неоткрываемый файл. Не смогли декодировать —
+      // отправляем оригинал (Safari-получатели откроют).
+      let mime = await resolveAttachmentMime(file);
+      let bodySource: Blob = file;
+      if (requiresTranscode(mime)) {
+        const jpeg = await transcodeHeifToJpeg(file);
+        console.debug(`heif-transcode: ${file.name} (${file.size} B, ${mime}) -> ${jpeg ? `jpeg ${jpeg.size} B` : "не удалось, оригинал"}`);
+        if (jpeg) {
+          bodySource = jpeg;
+          mime = JPEG_MIME_TYPE;
+        }
+      }
+      const { body, keyB64, ivB64 } = await encryptAttachment(bodySource);
+      // MIME-тип едет в content-type multipart-части — сервер запоминает его
+      const ref = await uploadAttachment(
+        conversation.id,
+        file.name,
+        new Blob([body], { type: mime }),
+      );
+      const meta: AttachmentMeta = {
+        t: "gossips.file",
+        aid: ref.id,
+        k: keyB64,
+        iv: ivB64,
+        n: file.name,
+        m: mime,
+        s: ref.size,
+      };
+      const messageText = buildAttachmentMessage(meta);
+      const content = isGroup
+        ? await encryptGroupMessage(
+            material,
+            deviceId,
+            conversation.id,
+            await buildGroupMembers(),
+            messageText,
+          )
+        : await encryptPersonalMessage(
+            material,
+            deviceId,
+            await buildPersonalRecipients(material, conversation.peer ?? "", currentUsername),
+            messageText,
+          );
+      const stored = await api<Message>(MESSAGES_BASE(conversation.id), {
+        method: "POST",
+        body: { content, encrypted: true },
+      });
+      setMessages((prev) =>
+        prev ? [{ ...stored, plain: messageText }, ...prev] : [{ ...stored, plain: messageText }],
+      );
+      onActivity();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось отправить вложение");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const onFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Один и тот же файл должно быть можно выбрать дважды подряд
+    e.target.value = "";
+    if (file) {
+      void sendFile(file);
     }
   };
 
@@ -531,6 +689,7 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
             const author = isGroup && !own
               ? members?.find((m) => m.username === message.username)?.displayName || message.username
               : null;
+            const attachmentMeta = parseAttachmentText(message.plain);
             return (
               <div key={message.id} className={`flex ${own ? "justify-end" : "justify-start"}`}>
                 <div
@@ -539,7 +698,11 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
                   }`}
                 >
                   {author && <p className="mb-0.5 text-xs font-semibold text-primary/80">{author}</p>}
-                  <p className="break-words whitespace-pre-wrap">{message.plain}</p>
+                  {attachmentMeta ? (
+                    <AttachmentView conversationId={conversation.id} meta={attachmentMeta} own={own} />
+                  ) : (
+                    <p className="break-words whitespace-pre-wrap">{message.plain}</p>
+                  )}
                   <div
                     className={`mt-1 flex items-center justify-end gap-1 text-[11px] ${
                       own ? "text-primary-foreground/70" : "text-muted-foreground"
@@ -570,6 +733,24 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
             void send();
           }}
         >
+          <input
+            ref={fileInputRef}
+            type="file"
+            className="hidden"
+            onChange={onFilePicked}
+            aria-label="Прикрепить файл"
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            disabled={!ready || sending}
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="Прикрепить файл"
+            title="Прикрепить файл"
+          >
+            <Paperclip className="size-4" aria-hidden />
+          </Button>
           <Input
             value={draft}
             onChange={(e) => {

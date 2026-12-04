@@ -1,11 +1,18 @@
 package org.your.gossips.gossipsgateway.adapter.out;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.ResourceAccessException;
 import org.your.gossips.common.ApiHeaders;
 import org.your.gossips.common.ApiPaths;
+import org.your.gossips.common.dto.AttachmentRef;
 import org.your.gossips.common.dto.Contact;
 import org.your.gossips.common.dto.ContactAddRequest;
 import org.your.gossips.common.dto.Conversation;
@@ -26,6 +33,7 @@ import org.your.gossips.common.dto.KeyVerifyRequest;
 import org.your.gossips.common.dto.PrekeyPublishRequest;
 import org.your.gossips.common.dto.PrekeyPublishResult;
 import org.your.gossips.common.dto.X3dhBundle;
+import org.your.gossips.gossipsgateway.adapter.out.DownloadedAttachment;
 import org.your.gossips.gossipsgateway.common.exception.ServiceUnavailableException;
 
 import java.util.Arrays;
@@ -120,6 +128,57 @@ public class AppServiceClient {
                 .body(messageRequest)
                 .retrieve()
                 .body(Message.class));
+    }
+
+    public AttachmentRef uploadAttachment(String username, UUID conversationId, String fileName, String mimeType,
+                                          byte[] body) {
+        return execute(() -> {
+            // ByteArrayResource с именем — одна multipart-часть "file";
+            // filename пробрасывается в Content-Disposition части
+            ByteArrayResource filePart = new ByteArrayResource(body) {
+                @Override
+                public String getFilename() {
+                    return fileName;
+                }
+            };
+            MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+            form.add(ApiPaths.Attachments.MULTIPART_PART, filePart);
+            return appRestClient.post()
+                    .uri(ApiPaths.Conversations.ATTACHMENTS, conversationId)
+                    .header(ApiHeaders.X_USERNAME, username)
+                    .contentType(MediaType.MULTIPART_FORM_DATA)
+                    .body(form)
+                    .retrieve()
+                    .body(AttachmentRef.class);
+        });
+    }
+
+    public DownloadedAttachment downloadAttachment(String username, UUID conversationId, UUID attachmentId) {
+        return execute(() -> {
+            ResponseEntity<byte[]> response = appRestClient.get()
+                    .uri(ApiPaths.Conversations.ATTACHMENT, conversationId, attachmentId)
+                    .header(ApiHeaders.X_USERNAME, username)
+                    .retrieve()
+                    .toEntity(byte[].class);
+            HttpHeaders headers = response.getHeaders();
+            String fileName = headers.getFirst(ApiPaths.AttachmentHeaders.FILE_NAME);
+            String mimeType = headers.getFirst(ApiPaths.AttachmentHeaders.MIME_TYPE);
+            long size = parseSize(headers.getFirst(ApiPaths.AttachmentHeaders.FILE_SIZE));
+            byte[] body = response.getBody() == null ? new byte[0] : response.getBody();
+            return new DownloadedAttachment(
+                    fileName == null ? ApiPaths.Attachments.DEFAULT_FILE_NAME : fileName,
+                    mimeType == null ? ApiPaths.Attachments.DEFAULT_MIME_TYPE : mimeType,
+                    size >= 0 ? size : body.length,
+                    body);
+        });
+    }
+
+    private long parseSize(String raw) {
+        try {
+            return raw == null ? -1 : Long.parseLong(raw);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 
     public List<Contact> getContacts(String username) {

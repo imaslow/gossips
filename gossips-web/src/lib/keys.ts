@@ -1,5 +1,5 @@
 import { api, ApiError } from "./api";
-import { myDeviceId } from "./device";
+import { myDeviceId, rotateDeviceId } from "./device";
 import {
   ensureKeyMaterial,
   exportPublicKeyBase64,
@@ -17,8 +17,13 @@ import type {
   X3dhBundle,
 } from "./types";
 
-/** Итог синхронизации ключа устройства при входе. */
-export type KeySyncStatus = "published" | "unchanged" | "conflict";
+/**
+ * Итог синхронизации ключа устройства при входе. «rotated» — локальный набор
+ * ключей расходился с опубликованным под прежним device_id (IndexedDB очищен
+ * или перенесён); устройство пересоздано под новым id, прежнее остаётся в
+ * связке до отзыва. Отправители увидят новое устройство и выполнят X3DH заново.
+ */
+export type KeySyncStatus = "published" | "unchanged" | "rotated";
 
 /** localStorage: когда последний раз пополняли пул одноразовых prekeys устройства. */
 const prekeysToppedUpKey = (deviceId: string) => `gossips.prekeys.topped-up.${deviceId}`;
@@ -45,10 +50,11 @@ export async function fetchMyDevices(): Promise<DeviceKeyBundle | null> {
  *
  * - устройства на сервере нет — публикуем ключ;
  * - наш отпечаток совпал — обновляем lastSeenAt повторной публикацией ("unchanged");
- * - на сервере ДРУГОЙ отпечаток для этого deviceId — "conflict": локальный набор
- *   (очищен localStorage, другой браузер под тем же id не бывает, но IndexedDB
- *   могли перенести) расходится с сервером — молча перезаписывать нельзя,
- *   только явное действие пользователя (см. publishMyKey).
+ * - на сервере ДРУГОЙ отпечаток для этого deviceId — локальный набор (IndexedDB
+ *   очищен/перенесён) расходится с сервером. Перезаписывать бандл под тем же id
+ *   нельзя: отправители продолжили бы слать в сессии на старые ключи, а их у нас
+ *   уже нет — сообщения стали бы нечитаемы безвозвратно. Генерируем НОВЫЙ device_id
+ *   и публикуемся как новое устройство — честный X3DH со всеми контактами заново.
  */
 export async function syncMyKey(): Promise<KeySyncStatus> {
   const deviceId = myDeviceId();
@@ -64,7 +70,9 @@ export async function syncMyKey(): Promise<KeySyncStatus> {
     await publishMyKey();
     return "unchanged";
   }
-  return "conflict";
+  rotateDeviceId();
+  await publishMyKey({ forcePrekeys: true });
+  return "rotated";
 }
 
 /**

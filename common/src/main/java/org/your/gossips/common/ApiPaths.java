@@ -30,9 +30,38 @@ public final class ApiPaths {
         public static final String MEMBER_ROLE = MEMBER + "/role";
         public static final String READ = BASE + "/{conversationId}/read";
         public static final String TYPING = BASE + "/{conversationId}/typing";
+        public static final String ATTACHMENTS = BASE + "/{conversationId}/attachments";
+        public static final String ATTACHMENT = ATTACHMENTS + "/{attachmentId}";
 
         /** Запрещающий конструктор — класс-хелдер констант путей. */
         private Conversations() {
+        }
+    }
+
+    /** HTTP-заголовки метаданных вложения в ответе скачивания. */
+    public static final class AttachmentHeaders {
+        public static final String FILE_NAME = "X-File-Name";
+        public static final String MIME_TYPE = "X-Mime-Type";
+        public static final String FILE_SIZE = "X-File-Size";
+
+        /** Запрещающий конструктор — класс-хелдер констант заголовков. */
+        private AttachmentHeaders() {
+        }
+    }
+
+    /** Общие литералы вложений (multipart-часть, дефолты имён и MIME). */
+    public static final class Attachments {
+        /** Имя multipart-части с телом файла. */
+        public static final String MULTIPART_PART = "file";
+        /** Имя файла, если клиент не передал своё. */
+        public static final String DEFAULT_FILE_NAME = "file";
+        /** MIME-тип, если клиент не передал свой. */
+        public static final String DEFAULT_MIME_TYPE = "application/octet-stream";
+        /** Сообщение ошибки чтения тела загрузки. */
+        public static final String UPLOAD_READ_ERROR = "failed to read uploaded file";
+
+        /** Запрещающий конструктор — класс-хелдер констант вложений. */
+        private Attachments() {
         }
     }
 

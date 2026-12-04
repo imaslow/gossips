@@ -10,10 +10,12 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { ensureKeyMaterial } from "@/lib/crypto";
 import { decryptMessage } from "@/lib/e2e";
+import { attachmentLabel, parseAttachmentText } from "@/lib/attachments";
 import { myDeviceId } from "@/lib/device";
 import { api, ApiError } from "@/lib/api";
 import { avatarStyle } from "@/lib/avatar";
-import { publishMyKey, syncMyKey } from "@/lib/keys";
+import { syncMyKey } from "@/lib/keys";
+import { joinTabLeader, type TabRole } from "@/lib/tab-leader";
 import { connectRealtime } from "@/lib/realtime";
 import type { Contact, Conversation, Message } from "@/lib/types";
 import { useAuth } from "@/hooks/use-auth";
@@ -44,14 +46,16 @@ function messagePreview(conversation: Conversation, previews: Record<string, str
   if (!conversation.lastMessageEncrypted) {
     return conversation.lastMessage;
   }
-  return previews[conversation.id] ?? "Сообщение";
+  const plain = previews[conversation.id] ?? "Сообщение";
+  const attachment = parseAttachmentText(plain);
+  return attachment ? attachmentLabel(attachment) : plain;
 }
 
 /**
  * Оболочка мессенджера: сайдбар со списком диалогов + активная переписка.
  * При входе гарантирует наличие identity-ключа и публикует его (E2E-инфраструктура).
  */
-export default function MessengerView() {
+function MessengerApp() {
   const { session, logout } = useAuth();
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   /** Расшифрованные превью последних сообщений (id диалога -> текст). */
@@ -67,8 +71,6 @@ export default function MessengerView() {
   const [newError, setNewError] = useState<string | null>(null);
   const [newPending, setNewPending] = useState(false);
   const [keyPending, setKeyPending] = useState(true);
-  /** На сервере ключ другого устройства — ждём решения пользователя (см. syncMyKey). */
-  const [keyConflict, setKeyConflict] = useState(false);
   const [live, setLive] = useState<LiveMessage | null>(null);
   const [realtimeError, setRealtimeError] = useState(false);
   const [tab, setTab] = useState<"chats" | "contacts">("chats");
@@ -212,25 +214,14 @@ export default function MessengerView() {
   }, [refresh]);
 
   // Публикация identity-ключа при входе — без него нас не смогут шифровать.
-  // Ключ другого устройства на сервере молча не перезаписываем — показываем диалог.
+  // Расхождение отпечатка с сервером = пересоздание устройства под новым id (см. syncMyKey).
   useEffect(() => {
     setKeyPending(true);
     syncMyKey()
-      .then((status) => setKeyConflict(status === "conflict"))
       .catch(() => setLoadError("Не удалось опубликовать E2E-ключ"))
       .finally(() => setKeyPending(false));
     refresh();
   }, [refresh]);
-
-  /** Пользователь решил сделать этот браузер основным устройством — перезаписываем ключ. */
-  const resolveKeyConflict = () => {
-    // Принудительно пополняем пул prekeys: прежний пул опубликован старой эпохой
-    // ключа, сервер его при перезаписи аннулирует, а локальные приватники
-    // стёртого хранилища недоступны.
-    publishMyKey({ forcePrekeys: true })
-      .then(() => setKeyConflict(false))
-      .catch(() => setLoadError("Не удалось опубликовать E2E-ключ"));
-  };
 
   // Восстановление открытого чата после перезагрузки страницы
   useEffect(() => {
@@ -640,26 +631,53 @@ export default function MessengerView() {
         </DialogContent>
       </Dialog>
 
-      {/* Конфликт ключей: на сервере ключ другого устройства — перезапись только явным решением */}
-      <Dialog open={keyConflict} onOpenChange={setKeyConflict}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Ключ другого устройства</DialogTitle>
-            <DialogDescription>
-              На сервере уже опубликован ключ, принадлежащий другому браузеру или устройству. Если
-              сделать этот браузер основным, старое устройство перестанет расшифровывать новые
-              сообщения, а у собеседников появится предупреждение о смене ключа — им нужно будет
-              сверить safety number заново.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setKeyConflict(false)}>
-              Оставить старый
-            </Button>
-            <Button onClick={resolveKeyConflict}>Сделать этот браузер основным</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      {/* Конфликт ключей обрабатывается в syncMyKey: расхождение с сервером —
+          это новое устройство под новым id, диалог не требуется */}
     </div>
   );
+}
+
+/**
+ * Обёртка с выбором лидерской вкладки. Мессенджер работает только в одной
+ * вкладке: две открытые вкладки гонкой затирают ratchet-состояния сессий
+ * в IndexedDB, сообщения становятся нечитаемыми безвозвратно. Вторая вкладка
+ * видит заглушку; когда лидер закрывается (heartbeat молчит), лок забирает
+ * следующая вкладка автоматически.
+ */
+export default function MessengerView() {
+  const [tabRole, setTabRole] = useState<TabRole | null>(null);
+  useEffect(() => {
+    const leader = joinTabLeader();
+    setTabRole(leader.role);
+    // Роль может смениться follower -> leader (лидер умер, лок забрали);
+    // обратно (leader -> follower) не меняется — сдаём лок только закрытием.
+    const timer = window.setInterval(() => {
+      if (leader.role === "leader") {
+        setTabRole("leader");
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => {
+      window.clearInterval(timer);
+      leader.dispose();
+    };
+  }, []);
+
+  if (tabRole !== "leader") {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-background p-6 text-center">
+        <MessagesSquare className="size-10 opacity-40" aria-hidden />
+        <p className="text-lg font-medium">
+          {tabRole === null ? "Открываем мессенджер…" : "Мессенджер уже открыт в другой вкладке"}
+        </p>
+        {tabRole === "follower" && (
+          <p className="max-w-sm text-sm opacity-70">
+            Одновременная работа в двух вкладках повреждает шифрованные диалоги. Закройте ту вкладку —
+            эта подхватит работу автоматически.
+          </p>
+        )}
+      </div>
+    );
+  }
+  return <MessengerApp />;
 }

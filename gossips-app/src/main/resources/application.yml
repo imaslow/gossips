@@ -4,6 +4,12 @@ server:
 spring:
   application:
     name: gossips-app
+  servlet:
+    multipart:
+      # Потолок вложения — gossips.attachments.max-bytes (сервисная проверка);
+      # это backstop самого servlet-стека, чтобы большее тело не жралось целиком
+      max-file-size: 21MB
+      max-request-size: 25MB
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/gossips}
     username: ${DB_USER:gossips}
@@ -25,6 +31,9 @@ gossips:
   pagination:
     default-limit: 50
     max-limit: 100
+  attachments:
+    # Потолок тела вложения (шифротекст) — проверяется AttachmentServiceImpl
+    max-bytes: 20971520
   security:
     jwt:
       # Тот же секрет, что в security — app проверяет токены WS-подключений.

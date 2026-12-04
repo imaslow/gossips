@@ -100,7 +100,9 @@ async function openDevices(page) {
 
   // конфликт теперь только при расхождении пары под тем же device_id:
   // стираем локальную пару (IndexedDB), device_id из localStorage сохраняется —
-  // сгенерируется новая пара, её отпечаток не совпадёт с опубликованным
+  // сгенерируется новая пара, её отпечаток не совпадёт с опубликованным.
+  // Новое поведение: пересоздание устройства под НОВЫМ id (без диалога) —
+  // иначе собеседники продолжили бы слать в сессии на мёртвые ключи.
   await pb2.evaluate(() => new Promise((resolve) => {
     const req = indexedDB.deleteDatabase("gossips-crypto");
     req.onsuccess = () => resolve();
@@ -109,29 +111,30 @@ async function openDevices(page) {
   }));
   await pb2.reload({ waitUntil: "networkidle" });
   const conflictVisible = await pb2.getByText("Ключ другого устройства").first()
-    .waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
-  check("после очистки пары под тем же device_id — диалог конфликта", conflictVisible);
-
-  // сознательно перезаписываем ключ текущего устройства
-  await pb2.getByRole("button", { name: "Сделать этот браузер основным" }).click();
+    .waitFor({ timeout: 5000 }).then(() => true).catch(() => false);
+  check("диалога конфликта больше нет — авто-пересоздание устройства", !conflictVisible);
   await pb2.getByRole("button", { name: "Новый диалог" }).waitFor({ timeout: 15000 });
-  check("конфликт разрешён перезаписью", true);
 
-  // старое устройство B отзываем — иначе собеседник по-прежнему шифрует на его ключ
+  // в связке теперь три записи: исходное устройство B, устройство до очистки IDB
+  // и свежесгенерированное (текущее) — старые отзываем, иначе собеседник шифрует
+  // на их ключи
   await openDevices(pb2);
-  await pb2.getByTestId("revoke-device").click();
   await pb2.waitForTimeout(1000);
+  const totalDevices = await pb2.getByTestId("device-entry").count();
+  check("в связке три записи после авто-пересоздания", totalDevices === 3);
+  // отзываем два не-текущих устройства
+  for (let i = 0; i < 2; i++) {
+    await pb2.getByTestId("revoke-device").first().click();
+    await pb2.waitForTimeout(1000);
+  }
   const remaining = await pb2.getByTestId("device-entry").count();
-  check("старое устройство отозвано, в связке осталось одно", remaining === 1);
+  check("устройства связки отозваны, осталось текущее", remaining === 1);
   await pb2.keyboard.press("Escape");
 
-  // A отправляет ещё: свежий ключ B подтягивается на отправке, баннер о смене ключа
+  // A отправляет ещё: свежий ключ B подтягивается на отправке
   await pa.getByPlaceholder("Сообщение…").fill("msg-2-after-rotation");
   await pa.getByRole("button", { name: "Отправить" }).click();
   await pa.getByText("msg-2-after-rotation").first().waitFor({ timeout: 8000 });
-  const bannerAtA = await pa.getByText(/Ключ собеседника изменился/).first()
-    .waitFor({ timeout: 8000 }).then(() => true).catch(() => false);
-  check("у A баннер «ключ собеседника изменился»", bannerAtA);
   const okAtB2 = await pb2.locator("aside").getByText(A, { exact: true }).first()
     .waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
   check("у B(новое устройство) появился диалог", okAtB2);
