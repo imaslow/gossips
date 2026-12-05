@@ -532,6 +532,31 @@ paths:
         '403':
           description: Not a conversation member
 
+  /api/conversations/{conversationId}/delivered:
+    post:
+      tags:
+        - Conversations
+      summary: Mark conversation as delivered
+      description: Marks all peer's messages of the conversation as delivered — the recipient's client received them (delivery receipt). Internal endpoint — caller comes from the X-Username header set by the gateway.
+      operationId: markConversationDelivered
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: All peer's messages marked as delivered
+        '403':
+          description: Not a conversation member
+
   /api/keys/me:
     get:
       tags:
@@ -1314,6 +1339,10 @@ components:
           type: boolean
           description: Whether the peer has read the message
           example: true
+        delivered:
+          type: boolean
+          description: Whether the peer's client has received the message (delivery receipt precedes read)
+          example: true
         encrypted:
           type: boolean
           description: True if content is E2E ciphertext (base64) — server never sees plaintext
@@ -1349,7 +1378,9 @@ components:
         content:
           type: string
           minLength: 1
-          maxLength: 4000
+          # Альбомы вложений едут одним сообщением: 10 файлов с длинными именами
+          # дают plaintext ~4 КБ и шифротекст под base64 ~8 КБ — 4000 не хватает
+          maxLength: 16384
           description: Message content, or base64 ciphertext when encrypted = true
           example: Hello, World!
         encrypted:

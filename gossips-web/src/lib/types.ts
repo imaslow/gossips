@@ -62,6 +62,8 @@ export interface Message {
   content: string;
   timestamp: string;
   read: boolean;
+  /** Клиент собеседника подтвердил получение (delivery receipt). */
+  delivered: boolean;
   encrypted: boolean;
   /** Серверное сообщение события группы (создание/состав/роли) — текст показываем как есть. */
   system?: boolean;

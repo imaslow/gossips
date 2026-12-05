@@ -77,7 +77,7 @@ export default function ContactsView({ onStartConversation }: ContactsViewProps)
       </form>
       {addError && <p role="alert" className="px-3 pb-2 text-sm text-destructive">{addError}</p>}
 
-      <div className="flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {contacts === null && !loadError && (
           <p className="p-4 text-sm text-muted-foreground">Загрузка контактов…</p>
         )}

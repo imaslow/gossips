@@ -53,6 +53,8 @@ class ConversationServiceTests extends PostgresIT {
                 .isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(() -> conversationService.markRead("outsider", conversation.getId()))
                 .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> conversationService.markDelivered("outsider", conversation.getId()))
+                .isInstanceOf(AccessDeniedException.class);
     }
 
     @Test
@@ -82,6 +84,35 @@ class ConversationServiceTests extends PostgresIT {
 
         conversationService.markRead("unread-b", conversation.getId());
         assertThat(onlyConversation(conversationService.findAll("unread-b")).getUnreadCount()).isZero();
+    }
+
+    @Test
+    void markDeliveredFlagsPeerMessagesButNotOwn() {
+        Conversation conversation = conversationService.create("dlv-a", "dlv-b");
+        conversationService.sendMessage("dlv-a", conversation.getId(), "one", false);
+        conversationService.sendMessage("dlv-b", conversation.getId(), "own", false);
+
+        // до подтверждения получателя — не доставлено
+        Message before = conversationService.getMessages("dlv-b", conversation.getId(), null, 10).getMessages().getFirst();
+        assertThat(before.getDelivered()).isFalse();
+
+        conversationService.markDelivered("dlv-b", conversation.getId());
+
+        // «доставлено» ставится только чужим сообщениям — свои не трогаем
+        MessagesPage page = conversationService.getMessages("dlv-b", conversation.getId(), null, 10);
+        Message one = page.getMessages().stream().filter(m -> m.getContent().equals("one")).findFirst().orElseThrow();
+        assertThat(one.getDelivered()).isTrue();
+        Message own = page.getMessages().stream().filter(m -> m.getContent().equals("own")).findFirst().orElseThrow();
+        assertThat(own.getDelivered()).isFalse();
+        // вид отправителя совпадает: «one» доставлено, «own» — нет
+        MessagesPage forA = conversationService.getMessages("dlv-a", conversation.getId(), null, 10);
+        assertThat(forA.getMessages().stream().filter(m -> m.getContent().equals("one")).findFirst().orElseThrow().getDelivered()).isTrue();
+        assertThat(forA.getMessages().stream().filter(m -> m.getContent().equals("own")).findFirst().orElseThrow().getDelivered()).isFalse();
+
+        // идемпотентно: повторный вызов ничего не ломает
+        conversationService.markDelivered("dlv-b", conversation.getId());
+        assertThat(conversationService.getMessages("dlv-a", conversation.getId(), null, 10).getMessages().stream()
+                .filter(m -> m.getContent().equals("one")).findFirst().orElseThrow().getDelivered()).isTrue();
     }
 
     @Test
@@ -338,6 +369,8 @@ class ConversationServiceTests extends PostgresIT {
         assertThatThrownBy(() -> conversationService.sendMessage("ghost-user", ghost, "hi", false))
                 .isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(() -> conversationService.markRead("ghost-user", ghost))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> conversationService.markDelivered("ghost-user", ghost))
                 .isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(() -> conversationService.getMembers("ghost-user", ghost))
                 .isInstanceOf(AccessDeniedException.class);

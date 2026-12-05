@@ -535,6 +535,36 @@ paths:
         '503':
           description: App service unavailable
 
+  /api/conversations/{conversationId}/delivered:
+    post:
+      tags:
+        - GatewayAuth
+      summary: Mark conversation as delivered
+      description: Marks all peer's messages of the conversation as delivered — the recipient's client confirmed receipt
+      operationId: gatewayMarkConversationDelivered
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: All peer's messages marked as delivered
+        '401':
+          description: Invalid or missing token
+        '403':
+          description: Not a conversation member
+        '503':
+          description: App service unavailable
+
   /api/conversations/{conversationId}/typing:
     post:
       tags:

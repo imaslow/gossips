@@ -80,6 +80,9 @@ export function attachmentTooLargeMessage(): string {
 /** Маркер типа в JSON-теле сообщения-вложения. */
 const ATTACHMENT_TYPE = "gossips.file";
 
+/** Маркер типа «альбом»: несколько файлов одним сообщением с общей подписью. */
+const ATTACHMENT_SET_TYPE = "gossips.files";
+
 /** Plaintext сообщения-вложения (шифруется в обычном конверте сообщения). */
 export interface AttachmentMeta {
   /** Маркер типа — всегда ATTACHMENT_TYPE. */
@@ -96,6 +99,8 @@ export interface AttachmentMeta {
   m: string;
   /** Размер шифротекста, байт. */
   s: number;
+  /** Подпись к вложению (опционально, как в Telegram/WhatsApp). */
+  c?: string;
 }
 
 /** Ответ upload-эндпоинта. */
@@ -229,38 +234,86 @@ export async function uploadAttachment(
   return (await response.json()) as AttachmentRef;
 }
 
-/** Собирает plaintext сообщения-вложения. */
-export function buildAttachmentMessage(meta: AttachmentMeta): string {
-  return JSON.stringify(meta);
+/**
+ * Собирает plaintext сообщения-вложения. Непустая подпись едёт в поле `c`
+ * внутри того же JSON — получатели рендерят её из метаданных, отдельным
+ * сообщением подпись не шлём. Пустая подпись не записывается вообще.
+ */
+export function buildAttachmentMessage(meta: AttachmentMeta, caption?: string): string {
+  const trimmed = caption?.trim();
+  return JSON.stringify(trimmed ? { ...meta, c: trimmed } : meta);
+}
+
+/** Валидность тела одного файла вложения (общая часть разбора обоих форматов). */
+function isAttachmentMeta(parsed: Record<string, unknown>): boolean {
+  return (
+    typeof parsed.aid === "string" &&
+    typeof parsed.k === "string" &&
+    typeof parsed.iv === "string" &&
+    typeof parsed.n === "string" &&
+    typeof parsed.m === "string"
+  );
 }
 
 /**
- * Разбирает plaintext сообщения: вложение это или обычный текст.
- * Любая ошибка разбора — null (текст показываем как есть).
+ * Собирает plaintext сообщения с несколькими файлами одной отправкой
+ * (альбом): общий массив метаданных и одна общая подпись. Получатели на
+ * старом формате такое сообщение не разберут (покажут как текст), поэтому
+ * одиночные вложения по-прежнему едут форматом gossips.file.
  */
-export function parseAttachmentText(plain: string): AttachmentMeta | null {
+export function buildAttachmentSetMessage(metas: AttachmentMeta[], caption?: string): string {
+  const trimmed = caption?.trim();
+  return JSON.stringify(
+    trimmed
+      ? { t: ATTACHMENT_SET_TYPE, items: metas, c: trimmed }
+      : { t: ATTACHMENT_SET_TYPE, items: metas },
+  );
+}
+
+/** Разобранное вложение: файлы (1..N) и общая подпись, если была. */
+export interface ParsedAttachment {
+  items: AttachmentMeta[];
+  caption?: string;
+}
+
+/**
+ * Разбирает plaintext сообщения: вложение это (одиночный формат или
+ * альбом) или обычный текст. Любая ошибка разбора — null (текст как есть).
+ */
+export function parseAttachmentText(plain: string): ParsedAttachment | null {
   if (!plain.startsWith("{")) {
     return null;
   }
   try {
-    const parsed = JSON.parse(plain) as Partial<AttachmentMeta>;
-    return parsed &&
-      parsed.t === ATTACHMENT_TYPE &&
-      typeof parsed.aid === "string" &&
-      typeof parsed.k === "string" &&
-      typeof parsed.iv === "string" &&
-      typeof parsed.n === "string" &&
-      typeof parsed.m === "string"
-      ? (parsed as AttachmentMeta)
-      : null;
+    const parsed = JSON.parse(plain) as Record<string, unknown> & Partial<AttachmentMeta>;
+    if (parsed.t === ATTACHMENT_TYPE && isAttachmentMeta(parsed)) {
+      const meta = parsed as AttachmentMeta;
+      return { items: [meta], caption: meta.c || undefined };
+    }
+    if (
+      parsed.t === ATTACHMENT_SET_TYPE &&
+      Array.isArray(parsed.items) &&
+      parsed.items.length > 0 &&
+      parsed.items.every((item) => isAttachmentMeta(item as Record<string, unknown>))
+    ) {
+      const caption = typeof parsed.c === "string" ? parsed.c.trim() : "";
+      return { items: parsed.items as AttachmentMeta[], caption: caption || undefined };
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-/** Подпись вложения для превью в списке чатов / метки в ленте. */
+/** Метка одного файла вложения. */
 export function attachmentLabel(meta: AttachmentMeta): string {
   return meta.m.startsWith("image/") ? `📷 ${meta.n}` : `📎 ${meta.n}`;
+}
+
+/** Подпись вложения для превью в списке чатов: первый файл, хвост очереди — «+N». */
+export function attachmentSummary(parsed: ParsedAttachment): string {
+  const first = attachmentLabel(parsed.items[0]);
+  return parsed.items.length > 1 ? `${first} +${parsed.items.length - 1}` : first;
 }
 
 /** Результат расшифровки вложения: объектный URL и итоговый тип (сигнатура побеждает). */

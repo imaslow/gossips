@@ -5,10 +5,19 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import {
   attachmentTooLargeMessage,
   buildAttachmentMessage,
+  buildAttachmentSetMessage,
   encryptAttachment,
   JPEG_MIME_TYPE,
   MAX_ATTACHMENT_BYTES,
@@ -41,10 +50,16 @@ function AttachmentView({
   conversationId,
   meta,
   own,
+  /** Классы ячейки в альбоме (высота/span на сетке) — без них рендер как у одиночного. */
+  cellClassName,
+  /** Классы <img> в альбоме (ровные ячейки с object-cover) — без них исходные. */
+  imgClassName,
 }: {
   conversationId: string;
   meta: AttachmentMeta;
   own: boolean;
+  cellClassName?: string;
+  imgClassName?: string;
 }) {
   const [resolved, setResolved] = useState<ResolvedAttachment | null>(null);
   const [failed, setFailed] = useState(false);
@@ -68,8 +83,19 @@ function AttachmentView({
   if (resolved.image) {
     // Клик — открыть оригинал в новой вкладке (blob URL)
     return (
-      <a href={resolved.url} target="_blank" rel="noreferrer">
-        <img src={resolved.url} alt={meta.n} className="max-h-72 max-w-full rounded-lg" />
+      <a
+        href={resolved.url}
+        target="_blank"
+        rel="noreferrer"
+        // Высоту ячейки задаёт cellClassName — h-full рядом с ней конфликтует
+        // и в WebKit побеждает, ломая фиксированные ячейки сетки
+        className={cellClassName ? `block ${cellClassName}` : undefined}
+      >
+        <img
+          src={resolved.url}
+          alt={meta.n}
+          className={imgClassName ?? "max-h-72 max-w-full rounded-lg"}
+        />
       </a>
     );
   }
@@ -79,11 +105,264 @@ function AttachmentView({
       download={meta.n}
       className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm underline underline-offset-2 ${
         own ? "bg-primary-foreground/15" : "bg-background/60"
-      }`}
+      } ${cellClassName ?? ""}`}
     >
-      <Paperclip className="size-4 shrink-0" aria-hidden />
       <span className="truncate">{meta.n}</span>
     </a>
+  );
+}
+
+/** Лимит подписи к вложению — как у обычного текста сообщения. */
+const CAPTION_MAX = 2000;
+
+/** Потолок файлов в одном альбоме — как в Telegram. */
+const MAX_ALBUM_FILES = 10;
+
+/** Человекочитаемый размер файла для карточки в диалоге отправки. */
+function formatBytes(size: number): string {
+  if (size < 1024) {
+    return `${size} Б`;
+  }
+  if (size < 1024 * 1024) {
+    return `${Math.round(size / 1024)} КБ`;
+  }
+  return `${(size / 1024 / 1024).toFixed(1)} МБ`;
+}
+
+/**
+ * Раскладка альбома как в Telegram: 2 фото — вертикально одной ширины,
+ * 3 — широкое сверху и два под ним, 4+ — по две в ряд (первая широкая).
+ * Ширина фиксированная: без неё ширина пузыря считается по контенту и
+ * колонки 1fr в WebKit схлопываются до внутреннего размера картинки.
+ */
+function albumWrapClass(n: number): string {
+  if (n === 2) {
+    return "flex w-64 max-w-full flex-col gap-0.5";
+  }
+  return "grid w-72 max-w-full grid-cols-2 gap-0.5";
+}
+
+/** Ячейка альбома: широкая первая для 3 и 5+ файлов, ровная высота картинок. */
+function albumCellClass(n: number, index: number, isImage: boolean): string {
+  if (n <= 2) {
+    return "";
+  }
+  const wide = index === 0 && (n === 3 || n > 4);
+  return [wide ? "col-span-2" : "", isImage ? "h-40" : ""].filter(Boolean).join(" ");
+}
+
+/** Склонение слова «файл» для заголовка диалога и кнопки отправки. */
+function pluralFiles(n: number): string {
+  const mod100 = n % 100;
+  if (n % 10 === 1 && mod100 !== 11) {
+    return "файл";
+  }
+  if (n % 10 >= 2 && n % 10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return "файла";
+  }
+  return "файлов";
+}
+
+/**
+ * Диалог предпросмотра вложения (как в Telegram/WhatsApp): превью картинок
+ * или карточки файлов, поле подписи и отправка. Файлы уходят в сеть только
+ * по кнопке «Отправить» — HEIC-конвертация и шифрование тоже на этом шаге.
+ * «Добавить ещё файл» копит очередь: всё очередь уходит последовательно,
+ * подпись достаётся первому файлу.
+ */
+function AttachmentSendDialog({
+  files,
+  sending,
+  onCancel,
+  onAddFiles,
+  onSend,
+}: {
+  files: File[];
+  sending: boolean;
+  onCancel: () => void;
+  onAddFiles: (more: File[]) => void;
+  onSend: (caption: string) => void;
+}) {
+  const [caption, setCaption] = useState("");
+  /** Превью очереди: object URL для картинок, null — карточка файла. */
+  const [items, setItems] = useState<{ file: File; url: string | null; broken: boolean }[]>([]);
+  const addInputRef = useRef<HTMLInputElement>(null);
+
+  /** Обработанные файлы очереди (object URL для картинок) — для инкрементального превью. */
+  const processedRef = useRef<Map<File, { file: File; url: string | null; broken: boolean }>>(new Map());
+
+  // При закрытии диалога забираем все object URL
+  useEffect(
+    () => () => {
+      for (const preview of processedRef.current.values()) {
+        if (preview.url) {
+          URL.revokeObjectURL(preview.url);
+        }
+      }
+      processedRef.current.clear();
+    },
+    [],
+  );
+
+  // Докинутые файлы добавляем в превью без пересборки — подпись не сбрасывается.
+  // Картинка или нет, определяем по сигнатуре байтов (resolveAttachmentMime):
+  // браузер может не сообщить file.type — тогда картинка спряталась бы за карточкой.
+  useEffect(() => {
+    let cancelled = false;
+    for (const [file, preview] of processedRef.current) {
+      if (!files.includes(file)) {
+        if (preview.url) {
+          URL.revokeObjectURL(preview.url);
+        }
+        processedRef.current.delete(file);
+      }
+    }
+    const added = files.filter((f) => !processedRef.current.has(f));
+    if (added.length > 0) {
+      void (async () => {
+        const previews = await Promise.all(
+          added.map(async (file) => {
+            const mime = await resolveAttachmentMime(file);
+            const preview = {
+              file,
+              url: mime.startsWith("image/") ? URL.createObjectURL(file) : null,
+              broken: false,
+            };
+            processedRef.current.set(file, preview);
+            return preview;
+          }),
+        );
+        if (!cancelled) {
+          setItems((prev) => [...prev, ...previews]);
+        }
+      })();
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [files]);
+
+  const markBroken = (index: number) =>
+    setItems((prev) => prev.map((it, i) => (i === index ? { ...it, broken: true } : it)));
+
+  const onAddPicked = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = e.target.files ? Array.from(e.target.files) : [];
+    // Те же файлы должно быть можно выбрать дважды подряд
+    e.target.value = "";
+    if (picked.length > 0) {
+      onAddFiles(picked);
+    }
+  };
+
+  return (
+    <Dialog
+      open={files.length > 0}
+      onOpenChange={(open) => {
+        if (!open) {
+          onCancel();
+        }
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {files.length > 1 ? `Отправить ${files.length} ${pluralFiles(files.length)}` : "Отправить файл"}
+          </DialogTitle>
+        </DialogHeader>
+        {files.length > 0 && (
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              onSend(caption.trim());
+            }}
+          >
+            <input
+              ref={addInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={onAddPicked}
+              aria-label="Добавить ещё файл"
+            />
+            {items.length === 1 && items[0] ? (
+              <div className="flex justify-center">
+                {items[0].url && !items[0].broken ? (
+                  <img
+                    src={items[0].url}
+                    alt={items[0].file.name}
+                    onError={() => markBroken(0)}
+                    className="max-h-64 max-w-full rounded-lg"
+                  />
+                ) : (
+                  <div className="w-full rounded-lg bg-secondary px-4 py-3">
+                    <p className="truncate text-sm font-medium">{items[0].file.name}</p>
+                    <p className="text-xs text-muted-foreground">{formatBytes(items[0].file.size)}</p>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                {items.map((item, i) =>
+                  item.url && !item.broken ? (
+                    <img
+                      key={item.file.name + i}
+                      src={item.url}
+                      alt={item.file.name}
+                      onError={() => markBroken(i)}
+                      className="h-24 w-full rounded-lg object-cover"
+                    />
+                  ) : (
+                    <div
+                      key={item.file.name + i}
+                      className="flex h-24 flex-col justify-center gap-1 overflow-hidden rounded-lg bg-secondary px-2"
+                    >
+                      <p className="truncate text-xs font-medium">{item.file.name}</p>
+                      <p className="text-[11px] text-muted-foreground">{formatBytes(item.file.size)}</p>
+                    </div>
+                  ),
+                )}
+              </div>
+            )}
+            <Textarea
+              value={caption}
+              onChange={(e) => setCaption(e.target.value)}
+              onKeyDown={(e) => {
+                // Enter — отправить, Shift+Enter — новая строка, как в композере
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  onSend(caption.trim());
+                }
+              }}
+              placeholder="Подпись (необязательно)"
+              maxLength={CAPTION_MAX}
+              rows={2}
+              autoFocus
+            />
+            <DialogFooter className="justify-between">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={files.length >= MAX_ALBUM_FILES}
+                title={files.length >= MAX_ALBUM_FILES ? `Не больше ${MAX_ALBUM_FILES} файлов за раз` : undefined}
+                onClick={() => addInputRef.current?.click()}
+              >
+                <Paperclip className="size-4" aria-hidden />
+                Добавить ещё файл
+              </Button>
+              <div className="flex gap-2">
+                <Button type="button" variant="ghost" onClick={onCancel}>
+                  Отмена
+                </Button>
+                <Button type="submit" disabled={sending}>
+                  {sending ? "…" : files.length > 1 ? `Отправить (${files.length})` : "Отправить"}
+                </Button>
+              </div>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -94,6 +373,12 @@ export interface TypingTick {
 
 /** Тик «прочитано» — собеседник открыл диалог, свои сообщения помечаем прочитанными. */
 export interface ReadTick {
+  seq: number;
+  conversationId: string;
+}
+
+/** Тик «доставлено» — клиент собеседника подтвердил получение, свои помечаем доставленными. */
+export interface DeliveredTick {
   seq: number;
   conversationId: string;
 }
@@ -116,6 +401,8 @@ interface ChatViewProps {
   typingTick?: TypingTick | null;
   /** Тик «прочитано» от собеседника. */
   readTick?: ReadTick | null;
+  /** Тик «доставлено» — клиент собеседника подтвердил получение. */
+  deliveredTick?: DeliveredTick | null;
   /** Тик «состав группы изменился» — обновляем участников и ключи. */
   membersTick?: MembersTick | null;
   /** Текущий пользователь вышел из активной группы — закрываем чат. */
@@ -135,7 +422,7 @@ const MESSAGES_BASE = (conversationId: string) => `/api/conversations/${conversa
  * base64(JSON), здесь расшифровываем своим приватным ключом (см. lib/crypto).
  * Для группы ключи всех участников запрашиваются по /members + /api/keys/{username}.
  */
-export default function ChatView({ conversation, currentUsername, onBack, onActivity, liveMessage, typingTick, readTick, membersTick, onLeft }: ChatViewProps) {
+export default function ChatView({ conversation, currentUsername, onBack, onActivity, liveMessage, typingTick, readTick, deliveredTick, membersTick, onLeft }: ChatViewProps) {
   const isGroup = conversation.type === "group";
   const [messages, setMessages] = useState<DisplayMessage[] | null>(null);
   const [nextBeforeId, setNextBeforeId] = useState<string | null>(null);
@@ -149,6 +436,10 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const [missingKeys, setMissingKeys] = useState<string[]>([]);
   const [membersOpen, setMembersOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  /** Очередь файлов, ожидающих отправки в диалоге предпросмотра. */
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  /** Смена очереди из композера — полный сброс диалога (подпись, превью). */
+  const [attachSeq, setAttachSeq] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
@@ -211,7 +502,16 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     const decrypted: DisplayMessage[] = await Promise.all(page.messages.filter((m) => !isBeforeJoin(m)).map(decryptOne));
     setMessages(decrypted);
     setNextBeforeId(page.nextBeforeId);
-  }, [conversation.id, decryptOne, ensureJoinedAt]);
+    // Нагнали историю с сообщениями собеседника — подтверждаем доставку
+    // (offline-сообщения доходят через fetch, WS их не доставил) и чтение
+    // (диалог открыт, сообщения на экране)
+    if (page.messages.some((m) => m.username !== currentUsername)) {
+      api(`/api/conversations/${conversation.id}/delivered`, { method: "POST" }).catch(() => undefined);
+      api(`/api/conversations/${conversation.id}/read`, { method: "POST" })
+        .then(onActivity)
+        .catch(() => undefined);
+    }
+  }, [conversation.id, decryptOne, ensureJoinedAt, currentUsername, onActivity]);
 
   // Для группы тянем участников и связки их устройств — без них не зашифровать
   /** Свежие данные по связкам участников (без записи в state — для отправки). */
@@ -336,6 +636,8 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
       );
       // Пришло реальное сообщение — «печатает» больше не показываем
       setPeerTyping(false);
+      // Receipt «доставлено» шлёт MessengerView на каждое входящее (диалог
+      // может быть закрыт); здесь — «прочитано»: сообщение на экране
       api(`/api/conversations/${conversation.id}/read`, { method: "POST" })
         .then(onActivity)
         .catch(() => undefined);
@@ -356,6 +658,18 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
       ),
     );
   }, [readTick, conversation.id, currentUsername]);
+
+  // «Доставлено»: клиент собеседника получил сообщения — свои помечаем без рефетча
+  useEffect(() => {
+    if (!deliveredTick || deliveredTick.conversationId !== conversation.id) {
+      return;
+    }
+    setMessages((prev) =>
+      (prev ?? []).map((message) =>
+        message.username === currentUsername ? { ...message, delivered: true } : message,
+      ),
+    );
+  }, [deliveredTick, conversation.id, currentUsername]);
 
   // Состав/роли группы изменились (нашими руками или чужими) — перечитываем участников
   useEffect(() => {
@@ -482,6 +796,39 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     oneTimePrekeyId: bundle.oneTimePrekey?.keyId,
   });
 
+  /**
+   * Шифрует plaintext нужным конвертом и сохраняет сообщение на сервере.
+   * Личное (v=5, ratchet) / групповое (v=6, sender keys). Связки перечитываем
+   * на каждой отправке: молча шифровать на устаревший состав или prekey нельзя.
+   */
+  const deliverText = async (text: string) => {
+    const material = await ensureKeyMaterial(deviceId);
+    const content = isGroup
+      ? await encryptGroupMessage(
+          material,
+          deviceId,
+          conversation.id,
+          await buildGroupMembers(),
+          text,
+        )
+      : await encryptPersonalMessage(
+          material,
+          deviceId,
+          await buildPersonalRecipients(material, conversation.peer ?? "", currentUsername),
+          text,
+        );
+    const stored = await api<Message>(MESSAGES_BASE(conversation.id), {
+      method: "POST",
+      body: { content, encrypted: true },
+    });
+    // Локальное эхо: свой текст показываем как есть (серверное тело — шифротекст).
+    // Дедуп по id: WS-эхо отправителю может прийти раньше ответа POST.
+    setMessages((prev) =>
+      prev?.some((m) => m.id === stored.id) ? prev : [{ ...stored, plain: text }, ...(prev ?? [])],
+    );
+    onActivity();
+  };
+
   const send = async () => {
     const text = draft.trim();
     if (!text || !ready || sending) {
@@ -490,33 +837,8 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     setSending(true);
     setError(null);
     try {
-      // Личное (v=5, ratchet) / групповое (v=6, sender keys). Связки перечитываем
-      // на каждой отправке: молча шифровать на устаревший состав или prekey нельзя.
-      const material = await ensureKeyMaterial(deviceId);
-      const content = isGroup
-        ? await encryptGroupMessage(
-            material,
-            deviceId,
-            conversation.id,
-            await buildGroupMembers(),
-            text,
-          )
-        : await encryptPersonalMessage(
-            material,
-            deviceId,
-            await buildPersonalRecipients(material, conversation.peer ?? "", currentUsername),
-            text,
-          );
-      const stored = await api<Message>(MESSAGES_BASE(conversation.id), {
-        method: "POST",
-        body: { content, encrypted: true },
-      });
-      // Локальное эхо: свой текст показываем как есть (серверное тело — шифротекст)
-      setMessages((prev) =>
-        prev ? [{ ...stored, plain: text }, ...prev] : [{ ...stored, plain: text }],
-      );
+      await deliverText(text);
       setDraft("");
-      onActivity();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось отправить сообщение");
     } finally {
@@ -524,71 +846,53 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     }
   };
 
-  /** Вложение: файл шифруется случайным file key, тело грузится на сервер, ссылка едёт обычным E2E-сообщением. */
-  const sendFile = async (file: File) => {
+  /** Проверка лимита размера: первый превышенный файл роняет всю отправку. */
+  const ensureFilesFit = (files: File[]): boolean => {
+    if (files.some((f) => f.size > MAX_ATTACHMENT_BYTES)) {
+      setError(attachmentTooLargeMessage());
+      return false;
+    }
+    return true;
+  };
+
+  /** Файл → метаданные вложения: HEIC-конвертация, шифрование file key, загрузка тела. */
+  const prepareAttachment = async (file: File): Promise<AttachmentMeta> => {
+    // HEIC/HEIF: конвертируем в JPEG, чтобы собеседник на Chrome/Yandex
+    // увидел картинку, а не неоткрываемый файл. Не смогли декодировать —
+    // отправляем оригинал (Safari-получатели откроют).
+    let mime = await resolveAttachmentMime(file);
+    let bodySource: Blob = file;
+    if (requiresTranscode(mime)) {
+      const jpeg = await transcodeHeifToJpeg(file);
+      console.debug(`heif-transcode: ${file.name} (${file.size} B, ${mime}) -> ${jpeg ? `jpeg ${jpeg.size} B` : "не удалось, оригинал"}`);
+      if (jpeg) {
+        bodySource = jpeg;
+        mime = JPEG_MIME_TYPE;
+      }
+    }
+    const { body, keyB64, ivB64 } = await encryptAttachment(bodySource);
+    // MIME-тип едет в content-type multipart-части — сервер запоминает его
+    const ref = await uploadAttachment(
+      conversation.id,
+      file.name,
+      new Blob([body], { type: mime }),
+    );
+    return { t: "gossips.file", aid: ref.id, k: keyB64, iv: ivB64, n: file.name, m: mime, s: ref.size };
+  };
+
+  /** Вложение: файл шифруется случайным file key, тело грузится на сервер, ссылка едёт обычным E2E-сообщением (с подписью в том же JSON). */
+  const sendFile = async (file: File, caption?: string) => {
     if (!ready || sending) {
       return;
     }
-    if (file.size > MAX_ATTACHMENT_BYTES) {
-      setError(attachmentTooLargeMessage());
+    if (!ensureFilesFit([file])) {
       return;
     }
     setSending(true);
     setError(null);
     try {
-      const material = await ensureKeyMaterial(deviceId);
-      // HEIC/HEIF: конвертируем в JPEG, чтобы собеседник на Chrome/Yandex
-      // увидел картинку, а не неоткрываемый файл. Не смогли декодировать —
-      // отправляем оригинал (Safari-получатели откроют).
-      let mime = await resolveAttachmentMime(file);
-      let bodySource: Blob = file;
-      if (requiresTranscode(mime)) {
-        const jpeg = await transcodeHeifToJpeg(file);
-        console.debug(`heif-transcode: ${file.name} (${file.size} B, ${mime}) -> ${jpeg ? `jpeg ${jpeg.size} B` : "не удалось, оригинал"}`);
-        if (jpeg) {
-          bodySource = jpeg;
-          mime = JPEG_MIME_TYPE;
-        }
-      }
-      const { body, keyB64, ivB64 } = await encryptAttachment(bodySource);
-      // MIME-тип едет в content-type multipart-части — сервер запоминает его
-      const ref = await uploadAttachment(
-        conversation.id,
-        file.name,
-        new Blob([body], { type: mime }),
-      );
-      const meta: AttachmentMeta = {
-        t: "gossips.file",
-        aid: ref.id,
-        k: keyB64,
-        iv: ivB64,
-        n: file.name,
-        m: mime,
-        s: ref.size,
-      };
-      const messageText = buildAttachmentMessage(meta);
-      const content = isGroup
-        ? await encryptGroupMessage(
-            material,
-            deviceId,
-            conversation.id,
-            await buildGroupMembers(),
-            messageText,
-          )
-        : await encryptPersonalMessage(
-            material,
-            deviceId,
-            await buildPersonalRecipients(material, conversation.peer ?? "", currentUsername),
-            messageText,
-          );
-      const stored = await api<Message>(MESSAGES_BASE(conversation.id), {
-        method: "POST",
-        body: { content, encrypted: true },
-      });
-      setMessages((prev) =>
-        prev ? [{ ...stored, plain: messageText }, ...prev] : [{ ...stored, plain: messageText }],
-      );
-      onActivity();
+      const meta = await prepareAttachment(file);
+      await deliverText(buildAttachmentMessage(meta, caption));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось отправить вложение");
     } finally {
@@ -596,12 +900,42 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     }
   };
 
+  /** Несколько файлов одним сообщением (альбом): одна общая подпись на всё. */
+  const sendFiles = async (files: File[], caption?: string) => {
+    if (!ready || sending) {
+      return;
+    }
+    if (!ensureFilesFit(files)) {
+      return;
+    }
+    if (files.length > MAX_ALBUM_FILES) {
+      setError(`Не больше ${MAX_ALBUM_FILES} файлов за раз`);
+      return;
+    }
+    setSending(true);
+    setError(null);
+    try {
+      // Тела грузим последовательно: флаг sending общий, параллельно не выйдет
+      const metas: AttachmentMeta[] = [];
+      for (const file of files) {
+        metas.push(await prepareAttachment(file));
+      }
+      await deliverText(buildAttachmentSetMessage(metas, caption));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось отправить вложение");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  /** Выбор файлов открывает диалог предпросмотра — отправка только оттуда. */
   const onFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    // Один и тот же файл должно быть можно выбрать дважды подряд
+    const picked = e.target.files ? Array.from(e.target.files) : [];
+    // Те же файлы должно быть можно выбрать дважды подряд
     e.target.value = "";
-    if (file) {
-      void sendFile(file);
+    if (picked.length > 0) {
+      setPendingFiles(picked.slice(0, MAX_ALBUM_FILES));
+      setAttachSeq((s) => s + 1);
     }
   };
 
@@ -660,8 +994,10 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
         </p>
       )}
 
-      {/* История (newest first с сервера — рендерим от старых к новым) */}
-      <ScrollArea className="flex-1">
+      {/* История (newest first с сервера — рендерим от старых к новым).
+          min-h-0 обязателен: без него flex-элемент растёт по контенту
+          за пределы вьюпорта и ползунок не появляется. */}
+      <ScrollArea className="min-h-0 flex-1">
         <div ref={listRef} className="flex flex-col gap-1.5 p-4">
           {messages !== null && nextBeforeId !== null && (
             <div className="pb-1 text-center">
@@ -689,31 +1025,72 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
             const author = isGroup && !own
               ? members?.find((m) => m.username === message.username)?.displayName || message.username
               : null;
-            const attachmentMeta = parseAttachmentText(message.plain);
+            const attachment = parseAttachmentText(message.plain);
+            // Картинки без «рамки»: пузырь без отступов, фон общий, виден в швах
+            const flush = attachment !== null && attachment.items.some((m) => m.m.startsWith("image/"));
             return (
               <div key={message.id} className={`flex ${own ? "justify-end" : "justify-start"}`}>
                 <div
-                  className={`max-w-[75%] rounded-2xl px-3.5 py-2 text-[15px] leading-relaxed ${
+                  className={`max-w-[75%] rounded-2xl text-[15px] leading-relaxed ${
                     own ? "rounded-br-sm bg-primary text-primary-foreground" : "rounded-bl-sm bg-secondary"
-                  }`}
+                  } ${flush ? "overflow-hidden" : "px-3.5 py-2"}`}
                 >
-                  {author && <p className="mb-0.5 text-xs font-semibold text-primary/80">{author}</p>}
-                  {attachmentMeta ? (
-                    <AttachmentView conversationId={conversation.id} meta={attachmentMeta} own={own} />
+                  {author && (
+                    <p className={`mb-0.5 text-xs font-semibold text-primary/80 ${flush ? "px-3.5 pt-2" : ""}`}>
+                      {author}
+                    </p>
+                  )}
+                  {attachment ? (
+                    <>
+                      <div className={attachment.items.length > 1 ? albumWrapClass(attachment.items.length) : undefined}>
+                        {attachment.items.map((meta, i) => (
+                          <AttachmentView
+                            key={meta.aid}
+                            conversationId={conversation.id}
+                            meta={meta}
+                            own={own}
+                            cellClassName={
+                              attachment.items.length > 1
+                                ? albumCellClass(attachment.items.length, i, meta.m.startsWith("image/"))
+                                : undefined
+                            }
+                            imgClassName={
+                              attachment.items.length === 2
+                                ? "w-full max-h-64"
+                                : attachment.items.length > 2 && meta.m.startsWith("image/")
+                                  ? "h-full w-full object-cover"
+                                  : flush
+                                    ? "max-h-72 max-w-full"
+                                    : undefined
+                            }
+                          />
+                        ))}
+                      </div>
+                      {attachment.caption && (
+                        <p className={`mt-1 break-words whitespace-pre-wrap ${flush ? "px-3.5" : ""}`}>
+                          {attachment.caption}
+                        </p>
+                      )}
+                    </>
                   ) : (
                     <p className="break-words whitespace-pre-wrap">{message.plain}</p>
                   )}
                   <div
                     className={`mt-1 flex items-center justify-end gap-1 text-[11px] ${
                       own ? "text-primary-foreground/70" : "text-muted-foreground"
-                    }`}
+                    } ${flush ? "px-3.5 pb-2" : ""}`}
                   >
                     {format(new Date(message.timestamp), "HH:mm")}
                     {own &&
                       (message.read ? (
-                        <CheckCheck className="size-3" aria-label="Прочитано" />
+                        // Прочитано — две зелёные галочки
+                        <CheckCheck className="size-3 text-green-300" aria-label="Прочитано" />
+                      ) : message.delivered ? (
+                        // Доставлено клиенту собеседника — две обычные
+                        <CheckCheck className="size-3" aria-label="Доставлено" />
                       ) : (
-                        <Check className="size-3" aria-label="Доставлено" />
+                        // Отправлено на сервер — одна
+                        <Check className="size-3" aria-label="Отправлено" />
                       ))}
                   </div>
                 </div>
@@ -736,6 +1113,7 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
           <input
             ref={fileInputRef}
             type="file"
+            multiple
             className="hidden"
             onChange={onFilePicked}
             aria-label="Прикрепить файл"
@@ -777,6 +1155,24 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
           </Button>
         </form>
       </div>
+
+      <AttachmentSendDialog
+        key={attachSeq}
+        files={pendingFiles}
+        sending={sending}
+        onCancel={() => setPendingFiles([])}
+        onAddFiles={(more) => setPendingFiles((prev) => [...prev, ...more].slice(0, MAX_ALBUM_FILES))}
+        onSend={(caption) => {
+          const queue = pendingFiles;
+          setPendingFiles([]);
+          if (queue.length === 1) {
+            void sendFile(queue[0], caption);
+          } else if (queue.length > 1) {
+            // Альбом: несколько файлов ОДНИМ сообщением, подпись общая
+            void sendFiles(queue, caption);
+          }
+        }}
+      />
 
       {isGroup && (
         <MembersDialog

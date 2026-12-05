@@ -34,6 +34,13 @@ export interface MessagesReadEvent {
   username: string;
 }
 
+/** Клиент собеседника доставил сообщения (имя — получателя): свои сообщения теперь «доставлено». */
+export interface MessagesDeliveredEvent {
+  type: "MESSAGES_DELIVERED";
+  conversationId: string;
+  username: string;
+}
+
 /** Состав или роли группы изменились — клиент перечитывает участников активного чата. */
 export interface MembersChangedEvent {
   type: "MEMBERS_CHANGED";
@@ -45,6 +52,7 @@ export type RealtimeEvent =
   | ConversationUpdatedEvent
   | TypingEvent
   | MessagesReadEvent
+  | MessagesDeliveredEvent
   | MembersChangedEvent;
 
 export interface RealtimeCallbacks {
@@ -105,6 +113,7 @@ export function connectRealtime(callbacks: RealtimeCallbacks): () => void {
           parsed.type === "CONVERSATION_UPDATED" ||
           parsed.type === "TYPING" ||
           parsed.type === "MESSAGES_READ" ||
+          parsed.type === "MESSAGES_DELIVERED" ||
           parsed.type === "MEMBERS_CHANGED"
         ) {
           callbacks.onEvent(parsed);

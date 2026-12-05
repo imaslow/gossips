@@ -75,6 +75,17 @@ async function send(sender, text) {
   await sender.getByText(text).first().waitFor({ timeout: 8000 });
 }
 
+/** Выбор файла открывает диалог предпросмотра — отправка только оттуда. */
+async function attachAndSend(page, file, caption) {
+  await page.locator('input[type="file"]').setInputFiles(file);
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor({ timeout: 10000 });
+  if (caption) {
+    await dialog.getByPlaceholder("Подпись (необязательно)").fill(caption);
+  }
+  await dialog.getByRole("button", { name: "Отправить" }).click();
+}
+
 (async () => {
   const RUN = Date.now();
   const A = `aa-${RUN}`, B = `ab-${RUN}`;
@@ -93,18 +104,28 @@ async function send(sender, text) {
   await pb.locator("aside").getByText(A, { exact: true }).first().click();
   await pb.getByText("att-hello").first().waitFor({ timeout: 10000 });
 
-  // A прикрепляет файл: шифрование на устройстве + upload + E2E-ссылка
-  await pa.locator('input[type="file"]').setInputFiles({ name: FILE_NAME, mimeType: "image/png", buffer: PNG_1X1 });
+  // A прикрепляет файл с подписью: шифрование на устройстве + upload + E2E-ссылка
+  const CAPTION = "подпись к фото";
+  await attachAndSend(pa, { name: FILE_NAME, mimeType: "image/png", buffer: PNG_1X1 }, CAPTION);
   // Своя копия: <img> с расшифрованным blob URL
   check(
     "A видит своё вложение расшифрованным",
     await pa.locator(`img[alt="${FILE_NAME}"]`).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false),
+  );
+  // Подпись едёт внутри JSON вложения — видна у отправителя и получателя
+  check(
+    "подпись к вложению видна у отправителя",
+    await pa.getByText(CAPTION).first().waitFor({ timeout: 10000 }).then(() => true).catch(() => false),
   );
 
   // B получает по WebSocket, скачивает шифротекст и расшифровывает его
   check(
     "B расшифровал вложение (img в ленте)",
     await pb.locator(`img[alt="${FILE_NAME}"]`).first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false),
+  );
+  check(
+    "подпись к вложению видна у получателя",
+    await pb.getByText(CAPTION).first().waitFor({ timeout: 10000 }).then(() => true).catch(() => false),
   );
 
   // Превью в списке чатов — подпись вложения, а не JSON
@@ -123,7 +144,7 @@ async function send(sender, text) {
 
   // MIME потерян (application/octet-stream): картинка определяется по сигнатуре байтов
   const SNIFF_NAME = "att-sniff.png";
-  await pa.locator('input[type="file"]').setInputFiles({
+  await attachAndSend(pa, {
     name: SNIFF_NAME,
     mimeType: "application/octet-stream",
     buffer: PNG_1X1,
@@ -149,7 +170,7 @@ async function send(sender, text) {
     Buffer.from("mif1"),
     Buffer.alloc(32),
   ]);
-  await pa.locator('input[type="file"]').setInputFiles({
+  await attachAndSend(pa, {
     name: HEIC_NAME,
     mimeType: "image/heic",
     buffer: fakeHeic,
@@ -169,7 +190,7 @@ async function send(sender, text) {
   const realHeic = makeRealHeic();
   if (realHeic) {
     const HEIC_REAL = "att-real.heic";
-    await pa.locator('input[type="file"]').setInputFiles({
+    await attachAndSend(pa, {
       name: HEIC_REAL,
       mimeType: "image/heic",
       buffer: realHeic,
@@ -185,6 +206,47 @@ async function send(sender, text) {
   } else {
     skip("настоящий HEIC — sips недоступен, кейс не проверен");
   }
+
+  // Несколько файлов одной отправкой (альбом): «Добавить ещё файл» копит очередь,
+  // уходит ОДНО сообщение с общей подписью
+  const MULTI_1 = "att-multi-1.png";
+  const MULTI_2 = "att-multi-2.png";
+  const MULTI_3 = "att-multi-3.png";
+  const MULTI_CAPTION = "общая подпись";
+  await pa.locator('input[type="file"]').setInputFiles({ name: MULTI_1, mimeType: "image/png", buffer: PNG_1X1 });
+  const multiDialog = pa.getByRole("dialog");
+  await multiDialog.getByRole("button", { name: "Добавить ещё файл" }).click();
+  // В диалоге появляется свой input выбора файла — второй на странице.
+  // MIME-тип не сообщаем (как Yandex при выборе некоторых картинок):
+  // превью в диалоге обязано определить картинку по сигнатуре байтов
+  await pa.locator('input[type="file"]').nth(1).setInputFiles({ name: MULTI_2, buffer: PNG_1X1 });
+  check(
+    "мультивложение: превью в диалоге — обе картинки (MIME не сообщён)",
+    await multiDialog.locator("img").nth(1).waitFor({ timeout: 10000 }).then(() => true).catch(() => false),
+  );
+  await multiDialog.getByRole("button", { name: "Добавить ещё файл" }).click();
+  await pa.locator('input[type="file"]').nth(1).setInputFiles({ name: MULTI_3, mimeType: "image/png", buffer: PNG_1X1 });
+  await multiDialog.getByPlaceholder("Подпись (необязательно)").fill(MULTI_CAPTION);
+  await multiDialog.getByRole("button", { name: "Отправить" }).click();
+  const allAt = async (page) =>
+    (
+      await Promise.all(
+        [MULTI_1, MULTI_2, MULTI_3].map((name) =>
+          page.locator(`img[alt="${name}"]`).first().waitFor({ timeout: 20000 }).then(() => true).catch(() => false),
+        ),
+      )
+    ).every(Boolean);
+  check("мультивложение: все 3 файла у отправителя", await allAt(pa));
+  check("мультивложение: все 3 файла у получателя", await allAt(pb));
+  // Альбом — одно сообщение: подпись встречается ровно один раз, а не по разу на файл
+  check(
+    "мультивложение: подпись одна на все файлы (у получателя)",
+    await pb.getByText(MULTI_CAPTION).count().then((n) => n === 1),
+  );
+  check(
+    "мультивложение: превью в списке чатов — первый файл «+2»",
+    await pb.locator("aside").getByText(`${MULTI_1} +2`).first().waitFor({ timeout: 10000 }).then(() => true).catch(() => false),
+  );
 
   console.log(failures === 0 ? "ALL PASS" : `${failures} FAILURES`);
   await browser.close();

@@ -38,6 +38,16 @@ public interface PushNotifier {
     void pushRead(String toUsername, UUID conversationId, String readUsername);
 
     /**
+     * Сообщает авторам, что клиент получателя доставил их сообщения (delivery
+     * receipt): доставляется как MESSAGES_DELIVERED с именем получателя —
+     * клиенты обновляют статусы своих сообщений.
+     *
+     * @param toUsername        кому доставить (автор сообщений)
+     * @param deliveredUsername чей клиент подтвердил получение — уходит в тело события
+     */
+    void pushDelivered(String toUsername, UUID conversationId, String deliveredUsername);
+
+    /**
      * Состав или роли участников изменились (добавление/исключение/смена роли):
      * доставляется как MEMBERS_CHANGED — клиенты перечитывают список участников.
      * Для исключённого участника событие — сигнал, что диалог исчез из его списка.

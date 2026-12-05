@@ -182,7 +182,7 @@ public class ConversationServiceImpl implements ConversationService {
     public Message sendMessage(String username, UUID conversationId, String content, boolean encrypted) {
         requireMember(conversationId, username);
         StoredMessage stored = messagePersistence.insert(
-                new StoredMessage(null, username, content, null, conversationId, null, encrypted, false));
+                new StoredMessage(null, username, content, null, conversationId, null, null, encrypted, false));
         log.debug("Сообщение в {} от '{}' (encrypted={})", conversationId, username, encrypted);
         Message message = messageMapper.toDto(stored);
         // Realtime-доставка всем участникам, ВКЛЮЧАЯ автора: мульти-девайс —
@@ -208,6 +208,17 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     @Override
+    public void markDelivered(String username, UUID conversationId) {
+        requireMember(conversationId, username);
+        int updated = messagePersistence.markDelivered(conversationId, username);
+        log.debug("Доставка {} отмечена: '{}' подтвердил получение {} сообщений", conversationId, username, updated);
+        // Авторы сообщений обновляют статусы «доставлено» без перезахода
+        conversationPersistence.findMemberUsernames(conversationId).stream()
+                .filter(member -> !member.equals(username))
+                .forEach(member -> pushNotifier.pushDelivered(member, conversationId, username));
+    }
+
+    @Override
     public void signalTyping(String username, UUID conversationId) {
         requireMember(conversationId, username);
         // Частое событие: лог на debug, при «потопе» выключить уровень для пакета
@@ -227,7 +238,7 @@ public class ConversationServiceImpl implements ConversationService {
     private void sendSystemMessage(String actor, UUID conversationId, String text) {
         log.debug("Системное сообщение в {} от '{}': {}", conversationId, actor, text);
         StoredMessage stored = messagePersistence.insert(
-                new StoredMessage(null, actor, text, null, conversationId, null, false, true));
+                new StoredMessage(null, actor, text, null, conversationId, null, null, false, true));
         Message message = messageMapper.toDto(stored);
         // Всем участникам, включая инициатора: его другие устройства получают
         // событие живьём (отправляющее дедуплицирует по id).

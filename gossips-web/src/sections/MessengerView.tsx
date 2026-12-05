@@ -10,7 +10,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { ensureKeyMaterial } from "@/lib/crypto";
 import { decryptMessage } from "@/lib/e2e";
-import { attachmentLabel, parseAttachmentText } from "@/lib/attachments";
+import { attachmentSummary, parseAttachmentText } from "@/lib/attachments";
 import { myDeviceId } from "@/lib/device";
 import { api, ApiError } from "@/lib/api";
 import { avatarStyle } from "@/lib/avatar";
@@ -20,7 +20,7 @@ import { connectRealtime } from "@/lib/realtime";
 import type { Contact, Conversation, Message } from "@/lib/types";
 import { useAuth } from "@/hooks/use-auth";
 import ChatView from "@/sections/ChatView";
-import type { MembersTick, ReadTick, TypingTick } from "@/sections/ChatView";
+import type { DeliveredTick, MembersTick, ReadTick, TypingTick } from "@/sections/ChatView";
 import ContactsView from "@/sections/ContactsView";
 import DevicesDialog from "@/sections/DevicesDialog";
 import ProfileDialog from "@/sections/ProfileDialog";
@@ -48,7 +48,7 @@ function messagePreview(conversation: Conversation, previews: Record<string, str
   }
   const plain = previews[conversation.id] ?? "Сообщение";
   const attachment = parseAttachmentText(plain);
-  return attachment ? attachmentLabel(attachment) : plain;
+  return attachment ? attachmentSummary(attachment) : plain;
 }
 
 /**
@@ -78,6 +78,7 @@ function MessengerApp() {
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [liveTyping, setLiveTyping] = useState<TypingTick | null>(null);
   const [liveRead, setLiveRead] = useState<ReadTick | null>(null);
+  const [liveDelivered, setLiveDelivered] = useState<DeliveredTick | null>(null);
   const [liveMembers, setLiveMembers] = useState<MembersTick | null>(null);
 
   const activeRef = useRef<Conversation | null>(null);
@@ -85,6 +86,7 @@ function MessengerApp() {
   const liveSeq = useRef(0);
   const typingSeq = useRef(0);
   const readSeq = useRef(0);
+  const deliveredSeq = useRef(0);
   const membersSeq = useRef(0);
 
   const username = session?.username ?? "";
@@ -169,6 +171,13 @@ function MessengerApp() {
           }
           return;
         }
+        if (event.type === "MESSAGES_DELIVERED") {
+          if (activeRef.current?.id === event.conversationId && isFromOtherSide(event.username)) {
+            deliveredSeq.current += 1;
+            setLiveDelivered({ seq: deliveredSeq.current, conversationId: event.conversationId });
+          }
+          return;
+        }
         if (event.type === "MEMBERS_CHANGED") {
           if (activeRef.current?.id === event.conversationId) {
             membersSeq.current += 1;
@@ -177,6 +186,12 @@ function MessengerApp() {
           return;
         }
         const isActive = activeRef.current?.id === event.conversationId;
+        // Delivery receipt: сообщение дошло до клиента получателя — у автора
+        // станут две галочки. Шлём отсюда: сработает и при закрытом диалоге.
+        // Свои сообщения с другого устройства — не повод слать receipt.
+        if (event.message.username !== usernameRef.current) {
+          api(`/api/conversations/${event.conversationId}/delivered`, { method: "POST" }).catch(() => undefined);
+        }
         setConversations((prev) => {
           const list = prev ?? [];
           const existing = list.find((c) => c.id === event.conversationId);
@@ -395,7 +410,7 @@ function MessengerApp() {
         )}
 
         {tab === "chats" && (
-        <ScrollArea className="flex-1">
+        <ScrollArea className="min-h-0 flex-1">
           {keyPending && (
             <p className="p-4 text-sm text-muted-foreground">Подготовка E2E-ключа…</p>
           )}
@@ -477,6 +492,7 @@ function MessengerApp() {
           liveMessage={live}
           typingTick={liveTyping}
           readTick={liveRead}
+          deliveredTick={liveDelivered}
           membersTick={liveMembers}
           onLeft={refresh}
         />

@@ -83,6 +83,12 @@ public class ConversationsController implements ConversationsApi {
     }
 
     @Override
+    public ResponseEntity<Void> markConversationDelivered(String xUsername, UUID conversationId) {
+        conversationService.markDelivered(xUsername, conversationId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
     public ResponseEntity<Void> signalTyping(String xUsername, UUID conversationId) {
         conversationService.signalTyping(xUsername, conversationId);
         return ResponseEntity.noContent().build();

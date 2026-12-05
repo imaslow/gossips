@@ -217,6 +217,14 @@ public class AppServiceClient {
                 .toBodilessEntity());
     }
 
+    public void markConversationDelivered(String username, UUID conversationId) {
+        execute(() -> appRestClient.post()
+                .uri(ApiPaths.Conversations.DELIVERED, conversationId)
+                .header(ApiHeaders.X_USERNAME, username)
+                .retrieve()
+                .toBodilessEntity());
+    }
+
     public void addConversationMember(String username, UUID conversationId, String targetUsername) {
         execute(() -> appRestClient.post()
                 .uri(ApiPaths.Conversations.MEMBER, conversationId, targetUsername)

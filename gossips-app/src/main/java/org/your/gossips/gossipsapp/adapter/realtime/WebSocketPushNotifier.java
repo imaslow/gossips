@@ -62,6 +62,16 @@ public class WebSocketPushNotifier implements PushNotifier {
     }
 
     @Override
+    public void pushDelivered(String toUsername, UUID conversationId, String deliveredUsername) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put(WsEvents.Fields.TYPE, WsEvents.Types.MESSAGES_DELIVERED);
+        envelope.put(WsEvents.Fields.CONVERSATION_ID, conversationId.toString());
+        envelope.put(WsEvents.Fields.USERNAME, deliveredUsername);
+        log.debug("WS → '{}': MESSAGES_DELIVERED (conv {}, доставлено '{}')", toUsername, conversationId, deliveredUsername);
+        registry.sendToUser(toUsername, envelope);
+    }
+
+    @Override
     public void pushMembersChanged(String toUsername, UUID conversationId) {
         Map<String, Object> envelope = new LinkedHashMap<>();
         envelope.put(WsEvents.Fields.TYPE, WsEvents.Types.MEMBERS_CHANGED);
@@ -78,6 +88,7 @@ public class WebSocketPushNotifier implements PushNotifier {
         payload.put(WsEvents.Fields.CONTENT, message.getContent());
         payload.put(WsEvents.Fields.TIMESTAMP, message.getTimestamp() != null ? message.getTimestamp().toString() : null);
         payload.put(WsEvents.Fields.READ, message.getRead());
+        payload.put(WsEvents.Fields.DELIVERED, message.getDelivered());
         payload.put(WsEvents.Fields.ENCRYPTED, message.getEncrypted());
         return payload;
     }

@@ -95,6 +95,14 @@ public interface ConversationService {
     void markRead(String username, UUID conversationId);
 
     /**
+     * Помечает все сообщения собеседника в диалоге доставленными (клиент получателя
+     * подтвердил получение — delivery receipt). Доступ только участникам.
+     *
+     * @throws org.your.gossips.gossipsapp.exception.AccessDeniedException если username не участник диалога
+     */
+    void markDelivered(String username, UUID conversationId);
+
+    /**
      * Эфемерный сигнал «печатает»: доставляется остальным участникам через realtime, не хранится.
      *
      * @throws org.your.gossips.gossipsapp.exception.AccessDeniedException если username не участник диалога

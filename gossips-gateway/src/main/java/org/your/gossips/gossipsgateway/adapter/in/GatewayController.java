@@ -167,6 +167,12 @@ public class GatewayController implements GatewayAuthApi {
     }
 
     @Override
+    public ResponseEntity<Void> gatewayMarkConversationDelivered(UUID conversationId, String authorization) {
+        conversationService.markDelivered(accessService.requireUsername(authorization), conversationId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
     public ResponseEntity<Void> gatewaySignalTyping(UUID conversationId, String authorization) {
         conversationService.signalTyping(accessService.requireUsername(authorization), conversationId);
         return ResponseEntity.noContent().build();

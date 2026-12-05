@@ -15,7 +15,8 @@
     "test:e2e:dh-ratchet": "node e2e/dh-ratchet.cjs",
     "test:e2e:attachments": "node e2e/attachments.cjs",
     "test:e2e:tab-leader": "node e2e/tab-leader.cjs",
-    "test:e2e:self-heal": "node e2e/self-heal.cjs"
+    "test:e2e:self-heal": "node e2e/self-heal.cjs",
+    "test:e2e:receipts": "node e2e/receipts.cjs"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.0",

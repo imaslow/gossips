@@ -3,16 +3,19 @@ package org.your.gossips.gossipsapp.adapter.out.persistence.impl;
 import lombok.RequiredArgsConstructor;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
+import org.jooq.Record;
+import org.jooq.RecordMapper;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 import org.your.gossips.gossipsapp.adapter.out.persistence.MessagePersistence;
 import org.your.gossips.gossipsapp.adapter.out.model.StoredMessage;
 import org.your.gossips.gossipsapp.adapter.out.page.MessagePage;
-import org.your.gossips.gossipsapp.jooq.tables.records.MessagesRecord;
 
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
+
+import org.your.gossips.gossipsapp.jooq.tables.records.MessagesRecord;
 
 import static org.your.gossips.gossipsapp.jooq.tables.Messages.MESSAGES;
 
@@ -20,16 +23,34 @@ import static org.your.gossips.gossipsapp.jooq.tables.Messages.MESSAGES;
 @RequiredArgsConstructor
 public class MessageRepository implements MessagePersistence {
 
+    /**
+     * Явный маппер строки: порядок колонок таблицы (ALTER TABLE добавляет в конец)
+     * и порядок компонентов record'а могут расходиться — fetchInto маппит
+     * позиционно и на расхождении ломался (Boolean -> OffsetDateTime).
+     */
+    private static final RecordMapper<Record, StoredMessage> ROW_MAPPER = record -> new StoredMessage(
+            record.get(MESSAGES.ID),
+            record.get(MESSAGES.USERNAME),
+            record.get(MESSAGES.CONTENT),
+            record.get(MESSAGES.CREATED_AT),
+            record.get(MESSAGES.CONVERSATION_ID),
+            record.get(MESSAGES.READ_AT),
+            record.get(MESSAGES.DELIVERED_AT),
+            record.get(MESSAGES.ENCRYPTED),
+            record.get(MESSAGES.SYSTEM));
+
     private final DSLContext dsl;
 
     @Override
     public StoredMessage insert(StoredMessage message) {
+        // Поля с совпадающими именами (username, content, conversationId,
+        // encrypted, system) копируются из record'а автоматически.
         MessagesRecord record = dsl.newRecord(MESSAGES, message);
         record.setId(UUID.randomUUID());
         return dsl.insertInto(MESSAGES)
                 .set(record)
                 .returning()
-                .fetchOneInto(StoredMessage.class);
+                .fetchOne(ROW_MAPPER);
     }
 
     @Override
@@ -48,7 +69,7 @@ public class MessageRepository implements MessagePersistence {
                 .and(cursor)
                 .orderBy(MESSAGES.CREATED_AT.desc(), MESSAGES.ID.desc())
                 .limit(limit + 1)  // +1 — детект «есть ли ещё»
-                .fetchInto(StoredMessage.class);
+                .fetch(ROW_MAPPER);
 
         boolean hasMore = rows.size() > limit;
         List<StoredMessage> page = hasMore ? rows.subList(0, limit) : rows;
@@ -63,6 +84,16 @@ public class MessageRepository implements MessagePersistence {
                 .where(MESSAGES.CONVERSATION_ID.eq(conversationId))
                 .and(MESSAGES.USERNAME.ne(readerUsername))
                 .and(MESSAGES.READ_AT.isNull())
+                .execute();
+    }
+
+    @Override
+    public int markDelivered(UUID conversationId, String recipientUsername) {
+        return dsl.update(MESSAGES)
+                .set(MESSAGES.DELIVERED_AT, OffsetDateTime.now())
+                .where(MESSAGES.CONVERSATION_ID.eq(conversationId))
+                .and(MESSAGES.USERNAME.ne(recipientUsername))
+                .and(MESSAGES.DELIVERED_AT.isNull())
                 .execute();
     }
 }

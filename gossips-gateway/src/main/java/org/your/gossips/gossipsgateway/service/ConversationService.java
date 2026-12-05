@@ -44,6 +44,9 @@ public interface ConversationService {
 
     void markRead(String username, UUID conversationId);
 
+    /** Delivery receipt: клиент получателя подтвердил получение сообщений собеседника. */
+    void markDelivered(String username, UUID conversationId);
+
     /** Эфемерный сигнал «печатает» — рассылается остальным участникам через realtime. */
     void signalTyping(String username, UUID conversationId);
 }

@@ -76,6 +76,11 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     @Override
+    public void markDelivered(String username, UUID conversationId) {
+        appClient.markConversationDelivered(username, conversationId);
+    }
+
+    @Override
     public void signalTyping(String username, UUID conversationId) {
         appClient.signalTyping(username, conversationId);
     }

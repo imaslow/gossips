@@ -36,4 +36,12 @@ public interface MessagePersistence {
      * @return число помеченных сообщений
      */
     int markRead(UUID conversationId, String readerUsername);
+
+    /**
+     * Помечает все недоставленные сообщения диалога, отправленные не самим получателем, доставленными
+     * (клиент получателя подтвердил получение — delivery receipt).
+     *
+     * @return число помеченных сообщений
+     */
+    int markDelivered(UUID conversationId, String recipientUsername);
 }
