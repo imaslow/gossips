@@ -171,6 +171,14 @@ public class ConversationRepository implements ConversationPersistence {
     }
 
     @Override
+    public List<UUID> findConversationIdsOf(String username) {
+        return dsl.select(CONVERSATION_MEMBERS.CONVERSATION_ID)
+                .from(CONVERSATION_MEMBERS)
+                .where(CONVERSATION_MEMBERS.USERNAME.eq(username))
+                .fetch(CONVERSATION_MEMBERS.CONVERSATION_ID);
+    }
+
+    @Override
     public boolean isMember(UUID conversationId, String username) {
         return dsl.fetchExists(
                 dsl.selectOne()

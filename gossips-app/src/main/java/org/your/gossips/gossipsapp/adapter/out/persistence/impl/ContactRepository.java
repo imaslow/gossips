@@ -7,7 +7,6 @@ import org.jooq.SelectJoinStep;
 import org.springframework.stereotype.Repository;
 import org.your.gossips.gossipsapp.adapter.out.model.StoredContact;
 import org.your.gossips.gossipsapp.adapter.out.persistence.ContactPersistence;
-import org.your.gossips.gossipsapp.jooq.tables.records.ContactsRecord;
 
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -37,6 +36,14 @@ public class ContactRepository implements ContactPersistence {
                 .where(CONTACTS.OWNER_USERNAME.eq(ownerUsername))
                 .and(CONTACTS.CONTACT_USERNAME.eq(contactUsername))
                 .fetchOptionalInto(StoredContact.class);
+    }
+
+    @Override
+    public List<String> findOwnersByContact(String contactUsername) {
+        return dsl.select(CONTACTS.OWNER_USERNAME)
+                .from(CONTACTS)
+                .where(CONTACTS.CONTACT_USERNAME.eq(contactUsername))
+                .fetch(CONTACTS.OWNER_USERNAME);
     }
 
     @Override

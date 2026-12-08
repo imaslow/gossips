@@ -2,6 +2,7 @@ package org.your.gossips.gossipsapp.adapter.out.persistence;
 
 import org.your.gossips.gossipsapp.adapter.out.model.StoredProfile;
 
+import java.time.OffsetDateTime;
 import java.util.Optional;
 
 /**
@@ -25,4 +26,15 @@ public interface ProfilePersistence {
      * @return сохранённый профиль
      */
     StoredProfile upsert(StoredProfile profile);
+
+    /**
+     * Профиль может отсутствовать (ленивое создание) — записываем заглушку
+     * и фиксируем время ухода офлайн.
+     */
+    void updateLastSeen(String username);
+
+    /**
+     * Время последнего ухода офлайн; пусто, если данных ещё не было.
+     */
+    Optional<OffsetDateTime> findLastSeen(String username);
 }

@@ -1,6 +1,5 @@
 package org.your.gossips.gossipsapp.service.impl;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.your.gossips.common.dto.Conversation;
@@ -10,18 +9,22 @@ import org.your.gossips.common.dto.MessageReaction;
 import org.your.gossips.common.dto.MessagesPage;
 import org.your.gossips.gossipsapp.adapter.out.model.ConversationSummary;
 import org.your.gossips.gossipsapp.adapter.out.model.StoredConversation;
+import org.your.gossips.gossipsapp.adapter.out.model.StoredInvite;
 import org.your.gossips.gossipsapp.adapter.out.model.StoredMessage;
 import org.your.gossips.gossipsapp.adapter.out.model.StoredProfile;
 import org.your.gossips.gossipsapp.adapter.realtime.PushNotifier;
+import org.your.gossips.gossipsapp.service.PresenceService;
 import org.your.gossips.gossipsapp.adapter.out.page.MessagePage;
 import org.your.gossips.gossipsapp.adapter.out.model.MessageReactionRow;
 import org.your.gossips.gossipsapp.adapter.out.persistence.ConversationPersistence;
+import org.your.gossips.gossipsapp.adapter.out.persistence.InvitePersistence;
 import org.your.gossips.gossipsapp.adapter.out.persistence.MessagePersistence;
 import org.your.gossips.gossipsapp.adapter.out.persistence.MessageReactionPersistence;
 import org.your.gossips.gossipsapp.adapter.out.persistence.ProfilePersistence;
 import org.your.gossips.gossipsapp.config.PaginationProperties;
 import org.your.gossips.gossipsapp.conversation.ConversationAttributes;
 import org.your.gossips.gossipsapp.exception.AccessDeniedException;
+import org.your.gossips.gossipsapp.exception.InviteNotFoundException;
 import org.your.gossips.gossipsapp.exception.LastAdminException;
 import org.your.gossips.gossipsapp.exception.MessageNotFoundException;
 import org.your.gossips.gossipsapp.mapper.ConversationMapper;
@@ -41,17 +44,39 @@ import static org.your.gossips.gossipsapp.util.PaginationUtils.normalizeLimit;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
-public class ConversationServiceImpl implements ConversationService {
+public class ConversationServiceImpl extends ConversationAwareService implements ConversationService {
 
-    private final ConversationPersistence conversationPersistence;
     private final MessagePersistence messagePersistence;
     private final MessageReactionPersistence messageReactionPersistence;
     private final ProfilePersistence profilePersistence;
+    private final InvitePersistence invitePersistence;
     private final PushNotifier pushNotifier;
+    private final PresenceService presenceService;
     private final ConversationMapper conversationMapper;
     private final MessageMapper messageMapper;
     private final PaginationProperties paginationProperties;
+
+    public ConversationServiceImpl(ConversationPersistence conversationPersistence,
+                                   MessagePersistence messagePersistence,
+                                   MessageReactionPersistence messageReactionPersistence,
+                                   ProfilePersistence profilePersistence,
+                                   InvitePersistence invitePersistence,
+                                   PushNotifier pushNotifier,
+                                   PresenceService presenceService,
+                                   ConversationMapper conversationMapper,
+                                   MessageMapper messageMapper,
+                                   PaginationProperties paginationProperties) {
+        super(conversationPersistence);
+        this.messagePersistence = messagePersistence;
+        this.messageReactionPersistence = messageReactionPersistence;
+        this.profilePersistence = profilePersistence;
+        this.invitePersistence = invitePersistence;
+        this.pushNotifier = pushNotifier;
+        this.presenceService = presenceService;
+        this.conversationMapper = conversationMapper;
+        this.messageMapper = messageMapper;
+        this.paginationProperties = paginationProperties;
+    }
 
     @Override
     public Conversation create(String username, String peer) {
@@ -68,6 +93,8 @@ public class ConversationServiceImpl implements ConversationService {
                 pushNotifier.pushConversationUpdated(member, conversation.id());
             }
         }
+        // Стороны впервые попадают в аудиторию друг друга — синхронизируем presence
+        presenceService.syncPresenceFor(username, peer);
         // lastMessage/unreadCount не заполняем: ответ create — про идентификатор диалога,
         // сводки с историей клиент получает списком
         return conversationMapper.toDto(new ConversationSummary(
@@ -97,6 +124,8 @@ public class ConversationServiceImpl implements ConversationService {
             }
         }
         sendSystemMessage(username, conversation.id(), "Группа «" + title + "» создана");
+        // Участники впервые в одной аудитории — каждый получает снимок presence
+        presenceService.syncPresenceFor(members.toArray(new String[0]));
         return conversationMapper.toDto(new ConversationSummary(
                 conversation.id(), null, null, conversation.type(), conversation.title(),
                 conversation.createdAt(), null, null, null, false, 0));
@@ -308,6 +337,47 @@ public class ConversationServiceImpl implements ConversationService {
         }
     }
 
+    @Override
+    public String createInvite(String username, UUID conversationId) {
+        requireGroupMember(conversationId, username);
+        // hex из UUID — 32 символа, уникальность обеспечена генератором
+        String code = UUID.randomUUID().toString().replace("-", "");
+        invitePersistence.insert(code, conversationId, username);
+        log.debug("Инвайт-код создан: группа {}, создатель '{}'", conversationId, username);
+        return code;
+    }
+
+    @Override
+    public Conversation joinByInvite(String username, String code) {
+        StoredInvite invite = invitePersistence.findByCode(code)
+                .orElseThrow(() -> new InviteNotFoundException(code));
+        UUID conversationId = invite.conversationId();
+        requireGroup(conversationId);
+        if (!conversationPersistence.addMember(conversationId, username)) {
+            throw new IllegalArgumentException("user is already a member");
+        }
+        log.debug("По инвайту '{}' в группу {} вступил '{}'", code, conversationId, username);
+        sendSystemMessage(username, conversationId, "Новый участник группы: " + displayNameOf(username));
+        notifyMembersChanged(conversationId);
+        // Вступивший и прежние участники — новая аудитория друг для друга
+        presenceService.syncPresenceFor(
+                conversationPersistence.findMemberUsernames(conversationId).toArray(new String[0]));
+        // Сводка как после создания: детали подтянутся следующим списком диалогов
+        StoredConversation conversation = conversationPersistence.findById(conversationId).orElseThrow();
+        return conversationMapper.toDto(new ConversationSummary(
+                conversation.id(), null, null, conversation.type(), conversation.title(),
+                conversation.createdAt(), null, null, null, false, 0));
+    }
+
+    /** Диалог существует и это группа (для действий не-участников, напр. вступления). */
+    private void requireGroup(UUID conversationId) {
+        StoredConversation conversation = conversationPersistence.findById(conversationId)
+                .orElseThrow(() -> new IllegalArgumentException("conversation not found"));
+        if (!ConversationAttributes.Types.GROUP.equals(conversation.type())) {
+            throw new IllegalArgumentException("not a group conversation");
+        }
+    }
+
     /**
      * Сервисное сообщение события группы (V8): читаемый текст, не шифруется,
      * пишется от имени инициатора и уходит остальным участникам обычным NEW_MESSAGE-пушем.
@@ -349,13 +419,6 @@ public class ConversationServiceImpl implements ConversationService {
             throw new IllegalArgumentException("members are managed only for group conversations");
         }
         requireMember(conversationId, username);
-    }
-
-    /** Гейт доступа к диалогу: не участник — сразу 403, без обращений к истории/участникам. */
-    private void requireMember(UUID conversationId, String username) {
-        if (!conversationPersistence.isMember(conversationId, username)) {
-            throw new AccessDeniedException("Not a member of this conversation");
-        }
     }
 
     /** Сообщение должно существовать в этом диалоге — иначе 404. */

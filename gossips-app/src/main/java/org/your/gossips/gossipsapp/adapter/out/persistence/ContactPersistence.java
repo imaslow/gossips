@@ -21,6 +21,12 @@ public interface ContactPersistence {
     Optional<StoredContact> findByOwnerAndContact(String ownerUsername, String contactUsername);
 
     /**
+     * Владельцы ростера, у которых {@code contactUsername} записан в контактах
+     * (обратный запрос — кому интересно присутствие этого пользователя).
+     */
+    List<String> findOwnersByContact(String contactUsername);
+
+    /**
      * Добавляет контакт. Если уже существует — возвращает существующую запись без изменений.
      */
     StoredContact add(String ownerUsername, String contactUsername);

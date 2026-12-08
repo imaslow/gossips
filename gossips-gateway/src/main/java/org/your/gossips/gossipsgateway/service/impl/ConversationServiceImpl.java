@@ -7,6 +7,7 @@ import org.your.gossips.common.dto.ConversationCreateRequest;
 import org.your.gossips.common.dto.ConversationGroupCreateRequest;
 import org.your.gossips.common.dto.ConversationMember;
 import org.your.gossips.common.dto.ConversationRoleUpdateRequest;
+import org.your.gossips.common.dto.InviteRef;
 import org.your.gossips.common.dto.Message;
 import org.your.gossips.common.dto.MessageRequest;
 import org.your.gossips.common.dto.MessagesPage;
@@ -103,5 +104,15 @@ public class ConversationServiceImpl implements ConversationService {
     @Override
     public void signalTyping(String username, UUID conversationId) {
         appClient.signalTyping(username, conversationId);
+    }
+
+    @Override
+    public InviteRef createInvite(String username, UUID conversationId) {
+        return appClient.createInvite(username, conversationId);
+    }
+
+    @Override
+    public Conversation joinByInvite(String username, String code) {
+        return appClient.joinByInvite(username, code);
     }
 }

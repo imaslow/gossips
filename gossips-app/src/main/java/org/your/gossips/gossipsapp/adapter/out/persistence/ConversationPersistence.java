@@ -55,6 +55,11 @@ public interface ConversationPersistence {
     List<ConversationSummary> findAllSummariesFor(String username);
 
     /**
+     * id всех диалогов, где состоит пользователь.
+     */
+    List<UUID> findConversationIdsOf(String username);
+
+    /**
      * Проверяет членство в диалоге.
      */
     boolean isMember(UUID conversationId, String username);

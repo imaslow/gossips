@@ -151,4 +151,22 @@ public interface ConversationService {
      * @throws org.your.gossips.gossipsapp.exception.AccessDeniedException если username не участник диалога
      */
     void signalTyping(String username, UUID conversationId);
+
+    /**
+     * Создаёт инвайт-код для вступления в группу. Создавать может любой участник.
+     *
+     * @return код приглашения
+     * @throws org.your.gossips.gossipsapp.exception.AccessDeniedException если username не участник диалога
+     * @throws IllegalArgumentException если диалог не группа
+     */
+    String createInvite(String username, UUID conversationId);
+
+    /**
+     * Вступает в группу по инвайт-коду. Вступивший становится обычным участником.
+     *
+     * @return сводка группы (как после создания)
+     * @throws org.your.gossips.gossipsapp.exception.InviteNotFoundException если кода нет
+     * @throws IllegalArgumentException если пользователь уже участник группы
+     */
+    Conversation joinByInvite(String username, String code);
 }

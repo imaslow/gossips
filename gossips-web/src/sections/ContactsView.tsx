@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { MessageSquarePlus, Trash2, UserPlus } from "lucide-react";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import UserAvatar from "@/components/UserAvatar";
 import { api, ApiError } from "@/lib/api";
-import { avatarStyle } from "@/lib/avatar";
 import type { Contact } from "@/lib/types";
 
 interface ContactsViewProps {
@@ -90,11 +89,7 @@ export default function ContactsView({ onStartConversation }: ContactsViewProps)
         <ul>
           {contacts?.map((contact) => (
             <li key={contact.username} className="group flex items-center gap-3 p-3 hover:bg-sidebar-accent">
-              <Avatar>
-                <AvatarFallback style={avatarStyle(contact.displayName || contact.username)}>
-                  {(contact.displayName || contact.username).slice(0, 1).toUpperCase()}
-                </AvatarFallback>
-              </Avatar>
+              <UserAvatar username={contact.username} label={contact.displayName || contact.username} />
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">{contact.displayName || contact.username}</p>
                 <p className="truncate text-xs text-muted-foreground">@{contact.username}</p>

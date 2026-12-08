@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LogOut, MessageSquareLock, MessagesSquare, MonitorSmartphone, Pencil, Plus, ShieldAlert, Users, X } from "lucide-react";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -12,18 +11,20 @@ import { ensureKeyMaterial } from "@/lib/crypto";
 import { decryptMessage } from "@/lib/e2e";
 import { attachmentSummary, parseAttachmentText } from "@/lib/attachments";
 import { parseReplyText } from "@/lib/reply";
+import { ensureNotifyPermission, notifyMessage, renderUnreadBadge } from "@/lib/badge";
 import { myDeviceId } from "@/lib/device";
 import { api, ApiError } from "@/lib/api";
-import { avatarStyle } from "@/lib/avatar";
 import { syncMyKey } from "@/lib/keys";
 import { joinTabLeader, type TabRole } from "@/lib/tab-leader";
 import { connectRealtime } from "@/lib/realtime";
 import type { Contact, Conversation, Message } from "@/lib/types";
 import { useAuth } from "@/hooks/use-auth";
+import UserAvatar from "@/components/UserAvatar";
 import ChatView from "@/sections/ChatView";
 import type { DeliveredTick, DeleteTick, EditTick, MembersTick, ReactionTick, ReadTick, TypingTick } from "@/sections/ChatView";
 import ContactsView from "@/sections/ContactsView";
 import DevicesDialog from "@/sections/DevicesDialog";
+import JoinDialog from "@/sections/JoinDialog";
 import ProfileDialog from "@/sections/ProfileDialog";
 
 /** Живое сообщение, пришедшее по WebSocket, для активного чата. */
@@ -80,6 +81,8 @@ function MessengerApp() {
   const [tab, setTab] = useState<"chats" | "contacts">("chats");
   const [profileOpen, setProfileOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
+  /** Инвайт-код из ссылки (?code=…) — диалог вступления в группу. */
+  const [joinCode, setJoinCode] = useState<string | null>(null);
   const [liveTyping, setLiveTyping] = useState<TypingTick | null>(null);
   const [liveRead, setLiveRead] = useState<ReadTick | null>(null);
   const [liveDelivered, setLiveDelivered] = useState<DeliveredTick | null>(null);
@@ -87,6 +90,11 @@ function MessengerApp() {
   const [liveMembers, setLiveMembers] = useState<MembersTick | null>(null);
   const [liveEdit, setLiveEdit] = useState<EditTick | null>(null);
   const [liveDelete, setLiveDelete] = useState<DeleteTick | null>(null);
+  /** Диалоги, где собеседник сейчас печатает: id → момент угасания (Date.now()). */
+  const [typingMap, setTypingMap] = useState<Record<string, number>>({});
+  /** Присутствие пользователей: логин → online + lastSeen (ISO) из событий WS. */
+  const [presence, setPresence] = useState<Record<string, { online: boolean; lastSeen: string | null }>>({});
+  const typingTimers = useRef<Record<string, number>>({});
 
   const activeRef = useRef<Conversation | null>(null);
   activeRef.current = active;
@@ -121,6 +129,82 @@ function MessengerApp() {
       .then(setConversations)
       .catch(() => setLoadError("Не удалось загрузить диалоги"));
   }, []);
+
+  /**
+   * Браузерное уведомление о новом сообщении: тело расшифровываем (как превью),
+   * ответ разворачиваем, вложение подписываем кратко. Показываем только на
+   * скрытой вкладке — в активном окне сообщение и так видно.
+   */
+  const notifyNewMessage = useCallback(async (conversation: Conversation | null, message: Message) => {
+    if (!document.hidden) {
+      return;
+    }
+    const material = await ensureKeyMaterial(deviceId).catch(() => null);
+    if (!material || !document.hidden) {
+      return;
+    }
+    const plain = await decryptMessage(material, message.content, {
+      isOwn: false,
+      username: usernameRef.current,
+      senderUsername: message.username,
+      deviceId,
+      groupId: conversation?.type === "group" ? conversation.id : undefined,
+    }).catch(() => "Сообщение");
+    const reply = parseReplyText(plain);
+    const body = reply ? reply.body : plain;
+    const attachment = parseAttachmentText(body);
+    const sender =
+      conversation?.type === "group" || !conversation?.displayName
+        ? message.username
+        : conversation.displayName;
+    notifyMessage(sender, attachment ? attachmentSummary(attachment) : body);
+  }, [deviceId]);
+
+  /** Актуальный список диалогов для realtime-обработчика (замыкание устаревает). */
+  const conversationsRef = useRef<Conversation[] | null>(null);
+  conversationsRef.current = conversations;
+
+  /** Как долго показываем «печатает…» после последнего сигнала, мс. */
+  const TYPING_SIDEBAR_MS = 3500;
+
+  // Инвайт-ссылка (?code=…): показываем диалог вступления в группу.
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get("code");
+    if (code) {
+      setJoinCode(code);
+    }
+  }, []);
+
+  /** Вступили по ссылке: убираем код из адреса, перечитываем список и открываем группу. */
+  const handleJoined = async (conversationId: string) => {
+    window.history.replaceState({}, "", window.location.pathname);
+    setJoinCode(null);
+    try {
+      const list = await api<Conversation[]>("/api/conversations");
+      setConversations(list);
+      const joined = list.find((c) => c.id === conversationId);
+      if (joined) {
+        openConversation(joined);
+      }
+    } catch {
+      setLoadError("Не удалось загрузить диалоги");
+    }
+  };
+
+  /** Отметка «печатает» по диалогу: обновляет подпись в сайдбаре с таймаутом. */
+  const noteTyping = (conversationId: string) => {
+    setTypingMap((prev) => ({ ...prev, [conversationId]: Date.now() + TYPING_SIDEBAR_MS }));
+    if (typingTimers.current[conversationId]) {
+      window.clearTimeout(typingTimers.current[conversationId]);
+    }
+    typingTimers.current[conversationId] = window.setTimeout(() => {
+      setTypingMap((prev) => {
+        const next = { ...prev };
+        delete next[conversationId];
+        return next;
+      });
+    }, TYPING_SIDEBAR_MS);
+  };
 
   // Расшифровка превью последних сообщений для списка чатов.
   // Тот же decryptMessage, что и в ленте (с кэшем плейнтекстов), — открывать
@@ -168,9 +252,20 @@ function MessengerApp() {
           return;
         }
         if (event.type === "TYPING") {
-          if (activeRef.current?.id === event.conversationId && isFromOtherSide(event.username)) {
-            typingSeq.current += 1;
-            setLiveTyping({ seq: typingSeq.current });
+          // «печатает» живёт и в сайдбаре — для любого диалога, не только открытого;
+          // пир определяем по списку, т.к. активного чата может не быть
+          const conv = conversationsRef.current?.find((c) => c.id === event.conversationId);
+          const typingPeer = conv
+            ? conv.type === "group"
+              ? event.username !== usernameRef.current
+              : event.username === conv.peer
+            : false;
+          if (typingPeer) {
+            noteTyping(event.conversationId);
+            if (activeRef.current?.id === event.conversationId) {
+              typingSeq.current += 1;
+              setLiveTyping({ seq: typingSeq.current });
+            }
           }
           return;
         }
@@ -235,6 +330,28 @@ function MessengerApp() {
           }
           return;
         }
+        if (event.type === "PRESENCE_STATE") {
+          // Полный снимок online-аудитории (при коннекте/reconnect) — перезаписываем карту
+          setPresence(() => {
+            const next: Record<string, { online: boolean; lastSeen: string | null }> = {};
+            for (const name of event.usernames) {
+              next[name] = { online: true, lastSeen: null };
+            }
+            return next;
+          });
+          return;
+        }
+        if (event.type === "PRESENCE_ONLINE") {
+          setPresence((prev) => ({ ...prev, [event.username]: { online: true, lastSeen: null } }));
+          return;
+        }
+        if (event.type === "PRESENCE_OFFLINE") {
+          setPresence((prev) => ({
+            ...prev,
+            [event.username]: { online: false, lastSeen: event.lastSeen },
+          }));
+          return;
+        }
         const isActive = activeRef.current?.id === event.conversationId;
         // Delivery receipt: сообщение дошло до клиента получателя — у автора
         // станут две галочки. Шлём отсюда: сработает и при закрытом диалоге.
@@ -267,6 +384,11 @@ function MessengerApp() {
         if (isActive) {
           liveSeq.current += 1;
           setLive({ conversationId: event.conversationId, message: event.message, seq: liveSeq.current });
+        }
+        // Вкладка скрыта — браузерное уведомление с расшифрованной подписью
+        if (document.hidden && event.message.username !== usernameRef.current) {
+          const conv = conversationsRef.current?.find((c) => c.id === event.conversationId) ?? null;
+          void notifyNewMessage(conv, event.message);
         }
       },
       onOpen: () => {
@@ -305,11 +427,16 @@ function MessengerApp() {
     }
   }, [conversations, active]);
 
-  // Счётчик непрочитанных в заголовке вкладки
+  // Счётчик непрочитанных в заголовке вкладки и на favicon
   useEffect(() => {
     const total = (conversations ?? []).reduce((sum, c) => sum + c.unreadCount, 0);
-    document.title = total > 0 ? `(${total}) Gossips` : "Gossips";
+    renderUnreadBadge(total);
   }, [conversations]);
+
+  // Разрешение на браузерные уведомления — тихо, один раз за вход
+  useEffect(() => {
+    ensureNotifyPermission();
+  }, []);
 
   // Исключили из группы (или диалог исчез) — активный чат закрываем
   useEffect(() => {
@@ -483,11 +610,10 @@ function MessengerApp() {
                     active?.id === conversation.id ? "bg-sidebar-accent" : ""
                   }`}
                 >
-                  <Avatar>
-                    <AvatarFallback style={avatarStyle(conversation.displayName || conversation.peer || conversation.title || "")}>
-                      {(conversation.displayName || conversation.peer || conversation.title || "?").slice(0, 1).toUpperCase()}
-                    </AvatarFallback>
-                  </Avatar>
+                  <UserAvatar
+                    username={conversation.type === "pair" ? conversation.peer : null}
+                    label={conversation.displayName || conversation.peer || conversation.title || ""}
+                  />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="truncate font-medium">
@@ -498,7 +624,9 @@ function MessengerApp() {
                       )}
                     </div>
                     <p className="truncate text-sm text-muted-foreground">
-                      {messagePreview(conversation, previews)}
+                      {(typingMap[conversation.id] ?? 0) > Date.now()
+                        ? "печатает…"
+                        : messagePreview(conversation, previews)}
                     </p>
                   </div>
                 </button>
@@ -517,9 +645,7 @@ function MessengerApp() {
             aria-label="Редактировать профиль"
             title="Профиль"
           >
-            <Avatar>
-              <AvatarFallback style={avatarStyle(username)}>{username.slice(0, 1).toUpperCase()}</AvatarFallback>
-            </Avatar>
+            <UserAvatar username={username} label={username} />
             <span className="min-w-0 flex-1 truncate text-sm font-medium">{username}</span>
             <Pencil className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           </button>
@@ -531,6 +657,13 @@ function MessengerApp() {
 
       <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} onSaved={refresh} />
       <DevicesDialog open={devicesOpen} onOpenChange={setDevicesOpen} />
+      {joinCode && (
+        <JoinDialog
+          code={joinCode}
+          onClose={() => setJoinCode(null)}
+          onJoined={(conversationId) => void handleJoined(conversationId)}
+        />
+      )}
 
       {/* Область переписки */}
       {active ? (
@@ -547,6 +680,7 @@ function MessengerApp() {
           membersTick={liveMembers}
           editTick={liveEdit}
           deleteTick={liveDelete}
+          presenceOf={(name) => presence[name]}
           onLeft={refresh}
         />
       ) : (
@@ -670,11 +804,7 @@ function MessengerApp() {
                           onChange={() => toggleMember(contact.username)}
                           aria-label={`Выбрать ${label}`}
                         />
-                        <Avatar className="size-7">
-                          <AvatarFallback style={avatarStyle(label)} className="text-xs">
-                            {label.slice(0, 1).toUpperCase()}
-                          </AvatarFallback>
-                        </Avatar>
+                        <UserAvatar username={contact.username} label={label} className="size-7" textClassName="text-xs" />
                         <span className="min-w-0 truncate text-sm">{label}</span>
                       </label>
                     );

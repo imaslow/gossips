@@ -28,6 +28,8 @@ import org.your.gossips.common.dto.DeviceKeyInfo;
 import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.RefreshTokenRequest;
 import org.your.gossips.common.dto.VerificationInfo;
+import org.your.gossips.common.dto.InviteJoinRequest;
+import org.your.gossips.common.dto.InviteRef;
 import org.your.gossips.common.dto.KeyVerifyRequest;
 import org.your.gossips.common.dto.PrekeyPublishRequest;
 import org.your.gossips.common.dto.PrekeyPublishResult;
@@ -204,6 +206,19 @@ public class GatewayController implements GatewayAuthApi {
     }
 
     @Override
+    public ResponseEntity<InviteRef> gatewayCreateInvite(UUID conversationId, String authorization) {
+        return ResponseEntity.status(org.springframework.http.HttpStatus.CREATED)
+                .body(conversationService.createInvite(accessService.requireUsername(authorization), conversationId));
+    }
+
+    @Override
+    public ResponseEntity<Conversation> gatewayJoinByInvite(InviteJoinRequest inviteJoinRequest,
+                                                            String authorization) {
+        return ResponseEntity.ok(conversationService.joinByInvite(
+                accessService.requireUsername(authorization), inviteJoinRequest.getCode()));
+    }
+
+    @Override
     public ResponseEntity<Void> gatewayAddConversationMember(UUID conversationId, String username, String authorization) {
         conversationService.addMember(accessService.requireUsername(authorization), conversationId, username);
         return ResponseEntity.noContent().build();
@@ -301,5 +316,42 @@ public class GatewayController implements GatewayAuthApi {
                                                           String authorization) {
         return ResponseEntity.ok(profileService.update(
                 accessService.requireUsername(authorization), profileUpdateRequest));
+    }
+
+    @Override
+    public ResponseEntity<Void> gatewayUploadMyAvatar(MultipartFile file, String authorization) {
+        String username = accessService.requireUsername(authorization);
+        try {
+            String originalName = file.getOriginalFilename();
+            String fileName = originalName == null || originalName.isBlank()
+                    ? ApiPaths.Attachments.DEFAULT_FILE_NAME
+                    : originalName;
+            String contentType = file.getContentType();
+            profileService.uploadAvatar(username, fileName,
+                    contentType == null || contentType.isBlank()
+                            ? ApiPaths.Attachments.DEFAULT_MIME_TYPE
+                            : contentType,
+                    file.getBytes());
+        } catch (IOException e) {
+            throw new IllegalArgumentException(ApiPaths.Attachments.UPLOAD_READ_ERROR);
+        }
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> gatewayDeleteMyAvatar(String authorization) {
+        profileService.deleteAvatar(accessService.requireUsername(authorization));
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Resource> gatewayDownloadAvatar(String username, String authorization) {
+        DownloadedAttachment avatar = profileService.downloadAvatar(
+                accessService.requireUsername(authorization), username);
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .contentLength(avatar.size())
+                .header(ApiPaths.AttachmentHeaders.MIME_TYPE, avatar.mimeType())
+                .body(new ByteArrayResource(avatar.body()));
     }
 }

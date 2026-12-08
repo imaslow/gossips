@@ -18,6 +18,9 @@ public final class WsEvents {
         public static final String MESSAGE_EDITED = "MESSAGE_EDITED";
         public static final String MESSAGE_DELETED = "MESSAGE_DELETED";
         public static final String MEMBERS_CHANGED = "MEMBERS_CHANGED";
+        public static final String PRESENCE_ONLINE = "PRESENCE_ONLINE";
+        public static final String PRESENCE_OFFLINE = "PRESENCE_OFFLINE";
+        public static final String PRESENCE_STATE = "PRESENCE_STATE";
 
         /** Запрещающий конструктор — класс-хелдер констант типов. */
         private Types() {
@@ -39,6 +42,8 @@ public final class WsEvents {
         public static final String ENCRYPTED = "encrypted";
         public static final String MESSAGE_ID = "messageId";
         public static final String EMOJI = "emoji";
+        public static final String USERNAMES = "usernames";
+        public static final String LAST_SEEN = "lastSeen";
 
         /** Запрещающий конструктор — класс-хелдер констант полей. */
         private Fields() {

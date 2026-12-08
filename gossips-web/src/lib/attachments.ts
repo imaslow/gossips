@@ -14,6 +14,9 @@ export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 /** MIME-тип по умолчанию, если файл его не сообщил. */
 export const DEFAULT_MIME_TYPE = "application/octet-stream";
 
+/** Префикс MIME изображений — проверка «это картинка» (вложения, аватары, альбомы). */
+export const IMAGE_MIME_PREFIX = "image/";
+
 /** MIME JPEG после конвертации HEIF. */
 export const JPEG_MIME_TYPE = "image/jpeg";
 
@@ -307,7 +310,7 @@ export function parseAttachmentText(plain: string): ParsedAttachment | null {
 
 /** Метка одного файла вложения. */
 export function attachmentLabel(meta: AttachmentMeta): string {
-  return meta.m.startsWith("image/") ? `📷 ${meta.n}` : `📎 ${meta.n}`;
+  return meta.m.startsWith(IMAGE_MIME_PREFIX) ? `📷 ${meta.n}` : `📎 ${meta.n}`;
 }
 
 /** Подпись вложения для превью в списке чатов: первый файл, хвост очереди — «+N». */
@@ -360,7 +363,7 @@ export function resolveAttachment(conversationId: string, meta: AttachmentMeta):
     // Сигнатура расшифрованных байтов достовернее заявленного MIME:
     // браузер отправителя мог не сообщить file.type
     const sniffed = sniffImageMime(new Uint8Array(plain.slice(0, 12)));
-    let imageType = sniffed ?? (meta.m.startsWith("image/") ? meta.m : null);
+    let imageType = sniffed ?? (meta.m.startsWith(IMAGE_MIME_PREFIX) ? meta.m : null);
     // HEIF-семейство: декодируется не везде. Проверяем декодированием —
     // если этот браузер не смог, честнее карточка файла, чем битая картинка
     if (imageType !== null && HEIF_FAMILY.includes(imageType)) {

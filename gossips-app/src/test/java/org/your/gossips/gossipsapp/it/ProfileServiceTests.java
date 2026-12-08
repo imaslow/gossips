@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.your.gossips.common.dto.Profile;
 import org.your.gossips.common.dto.ProfileUpdateRequest;
+import org.your.gossips.gossipsapp.adapter.out.persistence.ProfilePersistence;
 import org.your.gossips.gossipsapp.service.ProfileService;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -16,6 +17,9 @@ class ProfileServiceTests extends PostgresIT {
 
     @Autowired
     private ProfileService profileService;
+
+    @Autowired
+    private ProfilePersistence profilePersistence;
 
     @Test
     void defaultProfileFallsBackToUsername() {
@@ -57,5 +61,22 @@ class ProfileServiceTests extends PostgresIT {
         assertThat(updated.getDisplayName()).isEqualTo("Новое имя");
         assertThat(updated.getBio()).isNull();
         assertThat(profileService.get("prof-overwrite").getBio()).isNull();
+    }
+
+    @Test
+    void lastSeenAbsentBeforeFirstDisconnect() {
+        assertThat(profilePersistence.findLastSeen("prof-never-seen")).isEmpty();
+    }
+
+    @Test
+    void updateLastSeenCreatesLazyProfileAndOverwrites() {
+        // профиля ещё нет — upsert создаёт заглушку (displayName = логин) и фиксирует время
+        profilePersistence.updateLastSeen("prof-last-seen");
+        assertThat(profilePersistence.findLastSeen("prof-last-seen")).isPresent();
+        assertThat(profileService.get("prof-last-seen").getDisplayName()).isEqualTo("prof-last-seen");
+
+        // повторный уход офлайн перезаписывает метку
+        profilePersistence.updateLastSeen("prof-last-seen");
+        assertThat(profilePersistence.findLastSeen("prof-last-seen")).isPresent();
     }
 }

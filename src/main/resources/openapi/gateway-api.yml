@@ -317,6 +317,78 @@ paths:
         '503':
           description: App service unavailable
 
+  /api/conversations/{conversationId}/invites:
+    post:
+      tags:
+        - GatewayAuth
+      summary: Create an invite code for a group
+      description: Generates a code anyone with an account can use to join the group. Any group member can create invites.
+      operationId: gatewayCreateInvite
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '201':
+          description: Invite code created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InviteRef'
+        '400':
+          description: Not a group conversation
+        '401':
+          description: Invalid or missing token
+        '403':
+          description: Not a conversation member
+        '503':
+          description: App service unavailable
+
+  /api/conversations/join:
+    post:
+      tags:
+        - GatewayAuth
+      summary: Join a group by invite code
+      description: Joins the group the invite code points to. The caller becomes a regular member.
+      operationId: gatewayJoinByInvite
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InviteJoinRequest'
+      responses:
+        '200':
+          description: Joined group
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '400':
+          description: User is already a member
+        '401':
+          description: Invalid or missing token
+        '404':
+          description: Invite code not found
+        '503':
+          description: App service unavailable
+
   /api/conversations/{conversationId}/messages:
     get:
       tags:
@@ -1196,6 +1268,103 @@ paths:
         '503':
           description: Users service unavailable
 
+  /api/profiles/me/avatar:
+    put:
+      tags:
+        - GatewayAuth
+      summary: Upload own avatar image
+      description: Proxies avatar upload to app service. Only image/* MIME types, size limit — gossips.avatars.max-bytes in app.
+      operationId: gatewayUploadMyAvatar
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '204':
+          description: Avatar saved
+        '400':
+          description: Not an image or too large
+        '401':
+          description: Invalid or missing token
+        '503':
+          description: Users service unavailable
+
+    delete:
+      tags:
+        - GatewayAuth
+      summary: Remove own avatar
+      description: Proxies avatar deletion to app service
+      operationId: gatewayDeleteMyAvatar
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+      responses:
+        '204':
+          description: Avatar removed (or was not set)
+        '401':
+          description: Invalid or missing token
+        '503':
+          description: Users service unavailable
+
+  /api/profiles/{username}/avatar:
+    get:
+      tags:
+        - GatewayAuth
+      summary: Download user avatar image
+      description: Proxies avatar download from app service. MIME type is returned in the X-Mime-Type header.
+      operationId: gatewayDownloadAvatar
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 64
+      responses:
+        '200':
+          description: Avatar image
+          headers:
+            X-Mime-Type:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Invalid or missing token
+        '404':
+          description: Avatar not set
+        '503':
+          description: Users service unavailable
+
   /api/auth/refresh:
     post:
       tags:
@@ -1747,6 +1916,26 @@ components:
           enum: [admin, member]
           description: New role of the member
           example: admin
+
+    InviteRef:
+      type: object
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          description: Invite code to join the group
+          example: a1b2c3d4e5f60718293a4b5c
+
+    InviteJoinRequest:
+      type: object
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          description: Invite code from the share link
+          example: a1b2c3d4e5f60718293a4b5c
 
     MessagesPage:
       type: object

@@ -22,7 +22,7 @@ public class ProfileServiceImpl implements ProfileService {
     public Profile get(String username) {
         return profileMapper.toDto(profilePersistence.findByUsername(username)
                 // Профиль ещё не создан — отдаём дефолт, не сохраняя
-                .orElse(new StoredProfile(username, username, null, null, null)));
+                .orElse(new StoredProfile(username, username, null, null, null, null)));
     }
 
     @Override
@@ -31,6 +31,7 @@ public class ProfileServiceImpl implements ProfileService {
                 username,
                 request.getDisplayName(),
                 request.getBio(),
+                null,
                 null,
                 null));
         log.debug("Профиль обновлён: '{}'", username);

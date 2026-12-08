@@ -5,6 +5,7 @@ import org.your.gossips.common.dto.ConversationCreateRequest;
 import org.your.gossips.common.dto.ConversationGroupCreateRequest;
 import org.your.gossips.common.dto.ConversationMember;
 import org.your.gossips.common.dto.ConversationRoleUpdateRequest;
+import org.your.gossips.common.dto.InviteRef;
 import org.your.gossips.common.dto.Message;
 import org.your.gossips.common.dto.MessageRequest;
 import org.your.gossips.common.dto.MessagesPage;
@@ -61,4 +62,10 @@ public interface ConversationService {
 
     /** Эфемерный сигнал «печатает» — рассылается остальным участникам через realtime. */
     void signalTyping(String username, UUID conversationId);
+
+    /** Создаёт инвайт-код для вступления в группу. Может любой участник. */
+    InviteRef createInvite(String username, UUID conversationId);
+
+    /** Вступает в группу по инвайт-коду; вступивший становится обычным участником. */
+    Conversation joinByInvite(String username, String code);
 }

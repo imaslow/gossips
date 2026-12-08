@@ -12,6 +12,8 @@ import org.your.gossips.common.exception.ErrorMessages;
 import org.your.gossips.common.exception.ErrorResponse;
 import org.your.gossips.gossipsapp.exception.AccessDeniedException;
 import org.your.gossips.gossipsapp.exception.AttachmentNotFoundException;
+import org.your.gossips.gossipsapp.exception.AvatarNotFoundException;
+import org.your.gossips.gossipsapp.exception.InviteNotFoundException;
 import org.your.gossips.gossipsapp.exception.KeyNotFoundException;
 import org.your.gossips.gossipsapp.exception.MessageNotFoundException;
 import org.your.gossips.gossipsapp.exception.LastAdminException;
@@ -42,6 +44,20 @@ public class GlobalExceptionHandler {
     /** Сообщение не найдено в диалоге (реакции). */
     @ExceptionHandler(MessageNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleMessageNotFound(MessageNotFoundException ex) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(ErrorResponse.of(ErrorCode.NOT_FOUND, ex.getMessage()));
+    }
+
+    /** Аватар пользователя не установлен. */
+    @ExceptionHandler(AvatarNotFoundException.class)
+    public ResponseEntity<ErrorResponse> handleAvatarNotFound(AvatarNotFoundException ex) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(ErrorResponse.of(ErrorCode.NOT_FOUND, ex.getMessage()));
+    }
+
+    /** Инвайт-код группы не найден. */
+    @ExceptionHandler(InviteNotFoundException.class)
+    public ResponseEntity<ErrorResponse> handleInviteNotFound(InviteNotFoundException ex) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(ErrorResponse.of(ErrorCode.NOT_FOUND, ex.getMessage()));
     }

@@ -30,14 +30,33 @@ public class WebSocketSessionRegistry {
         sessionsByUser.computeIfAbsent(username, key -> new CopyOnWriteArraySet<>()).add(session);
     }
 
-    public void unregister(String username, WebSocketSession session) {
+    /**
+     * Снимает сессию из реестра.
+     *
+     * @return true — у пользователя не осталось сессий (ушёл офлайн); false — сессии ещё есть.
+     */
+    public boolean unregister(String username, WebSocketSession session) {
         Set<WebSocketSession> sessions = sessionsByUser.get(username);
-        if (sessions != null) {
-            sessions.remove(session);
-            if (sessions.isEmpty()) {
-                sessionsByUser.remove(username, sessions);
-            }
+        if (sessions == null) {
+            return false;
         }
+        sessions.remove(session);
+        if (sessions.isEmpty()) {
+            sessionsByUser.remove(username, sessions);
+            return true;
+        }
+        return false;
+    }
+
+    /** true — у пользователя есть хотя бы одна активная сессия. */
+    public boolean isOnline(String username) {
+        Set<WebSocketSession> sessions = sessionsByUser.get(username);
+        return sessions != null && !sessions.isEmpty();
+    }
+
+    /** Имена всех пользователей с активными сессиями. */
+    public Set<String> onlineUsernames() {
+        return sessionsByUser.keySet();
     }
 
     /**

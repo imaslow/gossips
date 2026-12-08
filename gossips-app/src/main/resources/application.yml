@@ -34,6 +34,9 @@ gossips:
   attachments:
     # Потолок тела вложения (шифротекст) — проверяется AttachmentServiceImpl
     max-bytes: 20971520
+  avatars:
+    # Потолок тела аватара — проверяется AvatarServiceImpl (обратно совместимо: тот же servlet-лимит 21MB)
+    max-bytes: 1048576
   security:
     jwt:
       # Тот же секрет, что в security — app проверяет токены WS-подключений.

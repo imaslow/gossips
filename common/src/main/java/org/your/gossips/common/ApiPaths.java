@@ -35,6 +35,8 @@ public final class ApiPaths {
         public static final String TYPING = BASE + "/{conversationId}/typing";
         public static final String ATTACHMENTS = BASE + "/{conversationId}/attachments";
         public static final String ATTACHMENT = ATTACHMENTS + "/{attachmentId}";
+        public static final String INVITES = BASE + "/{conversationId}/invites";
+        public static final String JOIN = BASE + "/join";
 
         /** Запрещающий конструктор — класс-хелдер констант путей. */
         private Conversations() {
@@ -106,6 +108,8 @@ public final class ApiPaths {
     public static final class Profiles {
         public static final String BASE = "/api/profiles";
         public static final String ME = BASE + "/me";
+        public static final String AVATAR_ME = ME + "/avatar";
+        public static final String AVATAR = BASE + USERNAME_VAR + "/avatar";
 
         /** Запрещающий конструктор — класс-хелдер констант путей. */
         private Profiles() {

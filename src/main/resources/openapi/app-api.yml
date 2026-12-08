@@ -232,6 +232,73 @@ paths:
         '409':
           description: The only admin cannot step down
 
+  /api/conversations/{conversationId}/invites:
+    post:
+      tags:
+        - Conversations
+      summary: Create an invite code for a group
+      description: >
+        Generates a code anyone with an account can use to join the group.
+        Any group member can create invites. Internal endpoint — the caller
+        comes from the X-Username header set by the gateway.
+      operationId: createInvite
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '201':
+          description: Invite code created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InviteRef'
+        '400':
+          description: Not a group conversation
+        '403':
+          description: Not a conversation member
+
+  /api/conversations/join:
+    post:
+      tags:
+        - Conversations
+      summary: Join a group by invite code
+      description: >
+        Joins the group the invite code points to. The caller becomes a regular
+        member. Internal endpoint — the caller comes from the X-Username header.
+      operationId: joinByInvite
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InviteJoinRequest'
+      responses:
+        '200':
+          description: Joined group
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '400':
+          description: User is already a member
+        '404':
+          description: Invite code not found
+
   /api/conversations/{conversationId}/messages:
     get:
       tags:
@@ -1002,6 +1069,97 @@ paths:
         '400':
           description: Invalid input
 
+  /api/profiles/me/avatar:
+    put:
+      tags:
+        - Profiles
+      summary: Upload own avatar image
+      description: >
+        Stores the avatar image of the caller. Only image/* MIME types, size limit —
+        gossips.avatars.max-bytes. Internal endpoint — the username comes from the X-Username header.
+      operationId: uploadMyAvatar
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+          description: Username extracted from JWT by the gateway
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '204':
+          description: Avatar saved
+        '400':
+          description: Not an image or too large
+        '413':
+          description: File too large
+
+    delete:
+      tags:
+        - Profiles
+      summary: Remove own avatar
+      description: Deletes the caller's avatar if it exists. Internal endpoint — the username comes from the X-Username header.
+      operationId: deleteMyAvatar
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+          description: Username extracted from JWT by the gateway
+      responses:
+        '204':
+          description: Avatar removed (or was not set)
+
+  /api/profiles/{username}/avatar:
+    get:
+      tags:
+        - Profiles
+      summary: Download user avatar image
+      description: >
+        Returns the avatar image of any user. MIME type is returned in the
+        X-Mime-Type header. Internal endpoint — the caller comes from the X-Username header.
+      operationId: downloadAvatar
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+          description: Username extracted from JWT by the gateway
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 64
+      responses:
+        '200':
+          description: Avatar image
+          headers:
+            X-Mime-Type:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Avatar not set
+
 components:
   schemas:
     Conversation:
@@ -1427,6 +1585,28 @@ components:
           description: New role of the member
           example: admin
       description: Role change request
+
+    InviteRef:
+      type: object
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          description: Invite code to join the group
+          example: a1b2c3d4e5f60718293a4b5c
+      description: Created invite code
+
+    InviteJoinRequest:
+      type: object
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          description: Invite code from the share link
+          example: a1b2c3d4e5f60718293a4b5c
+      description: Group join request by invite code
 
     Profile:
       type: object

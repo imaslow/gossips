@@ -11,5 +11,6 @@ public record StoredProfile(
         String displayName,
         String bio,
         OffsetDateTime createdAt,
-        OffsetDateTime updatedAt) {
+        OffsetDateTime updatedAt,
+        OffsetDateTime lastSeen) {
 }

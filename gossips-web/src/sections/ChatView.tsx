@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { format } from "date-fns";
-import { ArrowLeft, Check, CheckCheck, CornerUpLeft, Forward, History, Pencil, Paperclip, Trash2, Users, X } from "lucide-react";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { format, isSameDay, isToday, isYesterday } from "date-fns";
+import { ru } from "date-fns/locale";
+import { ArrowLeft, Check, CheckCheck, CornerUpLeft, Forward, History, Pencil, Paperclip, Search, Trash2, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import UserAvatar from "@/components/UserAvatar";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
@@ -27,11 +28,12 @@ import {
   resolveAttachmentMime,
   transcodeHeifToJpeg,
   uploadAttachment,
+  IMAGE_MIME_PREFIX,
   type AttachmentMeta,
   type ResolvedAttachment,
 } from "@/lib/attachments";
-import { avatarStyle } from "@/lib/avatar";
 import { ensureKeyMaterial, exportPublicKeyBase64, identityKeyHash } from "@/lib/crypto";
+import { memberCountLabel } from "@/lib/format";
 import type { X3dhPeerDevice } from "@/lib/crypto";
 import { decryptMessage, encryptGroupMessage, encryptPersonalMessage, isGroupKeyDelivered, rotateGroupSenderKey, sessionPeerIdentity, type PersonalRecipient } from "@/lib/e2e";
 import { myDeviceId } from "@/lib/device";
@@ -227,7 +229,7 @@ function AttachmentSendDialog({
             const mime = await resolveAttachmentMime(file);
             const preview = {
               file,
-              url: mime.startsWith("image/") ? URL.createObjectURL(file) : null,
+              url: mime.startsWith(IMAGE_MIME_PREFIX) ? URL.createObjectURL(file) : null,
               broken: false,
             };
             processedRef.current.set(file, preview);
@@ -439,6 +441,8 @@ interface ChatViewProps {
   editTick?: EditTick | null;
   /** Тик удаления сообщения — заменяем тело на надгробие. */
   deleteTick?: DeleteTick | null;
+  /** Присутствие пользователя по событиям WS; undefined — данных ещё не было. */
+  presenceOf?: (username: string) => { online: boolean; lastSeen: string | null } | undefined;
   /** Текущий пользователь вышел из активной группы — закрываем чат. */
   onLeft: () => void;
 }
@@ -450,6 +454,12 @@ const TYPING_THROTTLE_MS = 3000;
 /** Как долго показываем «печатает…» после последнего сигнала, мс. */
 const TYPING_VISIBLE_MS = 3500;
 const MESSAGES_BASE = (conversationId: string) => `/api/conversations/${conversationId}/messages`;
+/** Сколько страниц истории просматривает поиск (10 × 50 = последние 500 сообщений). */
+const SEARCH_MAX_PAGES = 10;
+/** Сколько страниц догружаем прыжком к найденному сообщению. */
+const SEARCH_JUMP_MAX_PAGES = 20;
+/** Пауза после ввода перед отправкой поиска, мс. */
+const SEARCH_DEBOUNCE_MS = 400;
 
 /** Набор быстрых реакций из контекстного меню сообщения. */
 const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
@@ -487,7 +497,7 @@ function applyReaction(
  * base64(JSON), здесь расшифровываем своим приватным ключом (см. lib/crypto).
  * Для группы ключи всех участников запрашиваются по /members + /api/keys/{username}.
  */
-export default function ChatView({ conversation, currentUsername, onBack, onActivity, liveMessage, typingTick, readTick, deliveredTick, reactionTick, membersTick, editTick, deleteTick, onLeft }: ChatViewProps) {
+export default function ChatView({ conversation, currentUsername, onBack, onActivity, liveMessage, typingTick, readTick, deliveredTick, reactionTick, membersTick, editTick, deleteTick, presenceOf, onLeft }: ChatViewProps) {
   const isGroup = conversation.type === "group";
   const [messages, setMessages] = useState<DisplayMessage[] | null>(null);
   const [nextBeforeId, setNextBeforeId] = useState<string | null>(null);
@@ -518,9 +528,19 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const [forwardSource, setForwardSource] = useState<DisplayMessage | null>(null);
   /** Список диалогов для пересылки (null — грузим). */
   const [forwardList, setForwardList] = useState<Conversation[] | null>(null);
+  /** Панель поиска раскрыта (иконка лупы в шапке). */
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  /** Найденные сообщения: null — поиска не было, [] — совпадений нет. */
+  const [searchResults, setSearchResults] = useState<DisplayMessage[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  /** История глубже SEARCH_MAX_PAGES не просматривалась — честно говорим об этом. */
+  const [searchLimited, setSearchLimited] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const scrollAdjust = useRef(0);
+  /** Курсор следующей страницы истории для поискового прыжка (state обновляется асинхронно). */
+  const nextBeforeIdRef = useRef<string | null>(null);
   const lastTypingSent = useRef(0);
   const typingTimer = useRef<number | null>(null);
   /** Скрытый input выбора файла — открывается кнопкой скрепки. */
@@ -575,12 +595,14 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const loadMessages = useCallback(async () => {
     setMessages(null);
     setNextBeforeId(null);
+    nextBeforeIdRef.current = null;
     stickToBottomRef.current = true; // свежий диалог открываем у последнего сообщения
     await ensureJoinedAt();
     const page = await api<MessagesPage>(`${MESSAGES_BASE(conversation.id)}?limit=${HISTORY_PAGE}`);
     const decrypted: DisplayMessage[] = await Promise.all(page.messages.filter((m) => !isBeforeJoin(m)).map(decryptOne));
     setMessages(decrypted);
     setNextBeforeId(page.nextBeforeId);
+    nextBeforeIdRef.current = page.nextBeforeId;
     // Нагнали историю с сообщениями собеседника — подтверждаем доставку
     // (offline-сообщения доходят через fetch, WS их не доставил) и чтение
     // (диалог открыт, сообщения на экране)
@@ -637,6 +659,9 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
 
   useEffect(() => {
     setError(null);
+    setSearchOpen(false);
+    setSearchQuery("");
+    setSearchResults(null);
     loadMessages().catch(() => setError("Не удалось загрузить сообщения"));
     if (isGroup) {
       loadGroupKeys();
@@ -673,11 +698,114 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
         return [...older.filter((m) => !known.has(m.id)), ...prev];
       });
       setNextBeforeId(page.nextBeforeId);
+      nextBeforeIdRef.current = page.nextBeforeId;
     } catch {
       setError("Не удалось загрузить ранние сообщения");
     } finally {
       setLoadingOlder(false);
     }
+  };
+
+  /**
+   * Поиск по истории — только на клиенте: сервер видит шифротекст.
+   * Идём страницами от самых свежих сообщений назад, расшифровываем
+   * и ищем подстроку в plaintext. Вложения (JSON-тело) не ищем — по ним
+   * позже будет поиск по подписям.
+   */
+  const runSearch = useCallback(
+    async (query: string) => {
+      const q = query.trim().toLowerCase();
+      if (!q) {
+        return;
+      }
+      setSearching(true);
+      setSearchLimited(false);
+      const found: DisplayMessage[] = [];
+      let beforeId: string | null = null;
+      try {
+        for (let i = 0; i < SEARCH_MAX_PAGES; i++) {
+          const page: MessagesPage = await api<MessagesPage>(
+            `${MESSAGES_BASE(conversation.id)}?limit=${HISTORY_PAGE}` +
+              (beforeId ? `&beforeId=${beforeId}` : ""),
+          );
+          const decrypted: DisplayMessage[] = await Promise.all(page.messages.filter((m) => !isBeforeJoin(m)).map(decryptOne));
+          for (const m of decrypted) {
+            if (m.system || m.deleted || parseAttachmentText(m.plain) !== null) {
+              continue;
+            }
+            if (m.plain.toLowerCase().includes(q)) {
+              found.push(m);
+            }
+          }
+          beforeId = page.nextBeforeId;
+          if (!beforeId) {
+            break;
+          }
+        }
+        setSearchLimited(beforeId !== null);
+        setSearchResults(found);
+      } catch {
+        setError("Не удалось выполнить поиск");
+      } finally {
+        setSearching(false);
+      }
+    },
+    [conversation.id, decryptOne],
+  );
+
+  /** Дебаунс поиска: не дёргаем сервер на каждую букву. */
+  useEffect(() => {
+    if (!searchOpen) {
+      return;
+    }
+    if (!searchQuery.trim()) {
+      setSearchResults(null);
+      setSearchLimited(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      void runSearch(searchQuery);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchQuery, searchOpen, runSearch]);
+
+  /** Прыжок к найденному сообщению: догружаем страницы, пока оно не попадёт в ленту, и скроллим. */
+  const jumpToMessage = async (id: string) => {
+    stickToBottomRef.current = false;
+    let before = nextBeforeIdRef.current;
+    let guard = 0;
+    try {
+      while (
+        !(messagesRef.current ?? []).some((m) => m.id === id) &&
+        before !== null &&
+        guard++ < SEARCH_JUMP_MAX_PAGES
+      ) {
+        const page = await api<MessagesPage>(
+          `${MESSAGES_BASE(conversation.id)}?beforeId=${before}&limit=${HISTORY_PAGE}`,
+        );
+        const older = await Promise.all(page.messages.filter((m) => !isBeforeJoin(m)).map(decryptOne));
+        setMessages((prev) => {
+          if (!prev) {
+            return older;
+          }
+          const known = new Set(prev.map((m) => m.id));
+          return [...older.filter((m) => !known.has(m.id)), ...prev];
+        });
+        before = page.nextBeforeId;
+      }
+      nextBeforeIdRef.current = before;
+      setNextBeforeId(before);
+    } catch {
+      setError("Не удалось догрузить историю");
+      return;
+    }
+    setSearchOpen(false);
+    // state применится после рендера — скроллим на следующий тик
+    setTimeout(() => {
+      listRef.current
+        ?.querySelector(`[data-message-id="${id}"]`)
+        ?.scrollIntoView({ block: "center" });
+    }, 100);
   };
 
   useLayoutEffect(() => {
@@ -979,6 +1107,18 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     return oneLine.length > QUOTE_SNIPPET_MAX ? `${oneLine.slice(0, QUOTE_SNIPPET_MAX - 1)}…` : oneLine;
   };
 
+  /** Подпись даты-разделителя в ленте: Сегодня / Вчера / 5 декабря 2026. */
+  const dayLabelOf = (ts: string): string => {
+    const d = new Date(ts);
+    if (isToday(d)) {
+      return "Сегодня";
+    }
+    if (isYesterday(d)) {
+      return "Вчера";
+    }
+    return format(d, "d MMMM yyyy", { locale: ru });
+  };
+
   /** Ссылка на цитату для конверта ответа. */
   const quoteOf = (m: DisplayMessage): QuoteRef => ({ id: m.id, u: m.username, x: snippetOf(m) });
 
@@ -1253,6 +1393,16 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
 
   const title = conversation.displayName || conversation.peer || conversation.title || "Группа";
 
+  // Присутствие пира: печатает важнее online, online важнее lastSeen
+  const peerPresence = !isGroup && presenceOf ? presenceOf(conversation.peer ?? "") : undefined;
+  const presenceSuffix = peerPresence
+    ? peerPresence.online
+      ? "в сети"
+      : peerPresence.lastSeen
+        ? `был(а) ${format(new Date(peerPresence.lastSeen), "d MMM, HH:mm", { locale: ru })}`
+        : null
+    : null;
+
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
       {/* Шапка чата */}
@@ -1260,9 +1410,7 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
         <Button variant="ghost" size="icon" className="md:hidden" onClick={onBack} aria-label="Назад к списку">
           <ArrowLeft className="size-4" aria-hidden />
         </Button>
-        <Avatar>
-          <AvatarFallback style={avatarStyle(title)}>{title.slice(0, 1).toUpperCase()}</AvatarFallback>
-        </Avatar>
+        <UserAvatar username={isGroup ? null : conversation.peer} label={title} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="truncate font-medium">{title}</span>
@@ -1270,12 +1418,71 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
           <span className="block truncate text-xs text-muted-foreground">
             {isGroup
               ? members
-                ? members.map((m) => m.displayName).join(", ")
+                ? `${members.length} ${memberCountLabel(members.length)}: ${members.map((m) => m.displayName).join(", ")}`
                 : "Загрузка участников…"
               : `@${conversation.peer}`}
             {peerTyping && <span className="text-primary"> · печатает…</span>}
+            {!peerTyping && presenceSuffix && <span> · {presenceSuffix}</span>}
           </span>
         </div>
+        {searchOpen ? (
+          <div className="relative min-w-0 flex-1">
+            <Input
+              autoFocus
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setSearchOpen(false);
+                  setSearchQuery("");
+                  setSearchResults(null);
+                }
+              }}
+              placeholder="Поиск в диалоге…"
+              className="h-8"
+              aria-label="Поиск в диалоге"
+            />
+            {(searching || searchResults !== null) && (
+              <div className="absolute right-0 left-0 top-full z-50 mt-1 max-h-80 overflow-y-auto rounded-lg border bg-popover shadow-lg">
+                {searching && (
+                  <p className="px-3 py-2 text-sm text-muted-foreground">Ищем…</p>
+                )}
+                {!searching && searchResults !== null && searchResults.length === 0 && (
+                  <p className="px-3 py-2 text-sm text-muted-foreground">Ничего не найдено</p>
+                )}
+                {!searching &&
+                  searchResults?.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => void jumpToMessage(m.id)}
+                      className="block w-full px-3 py-2 text-left transition-colors hover:bg-accent"
+                    >
+                      <span className="block truncate text-sm">{snippetOf(m)}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {quoteAuthorName(m.username)} · {dayLabelOf(m.timestamp)}
+                      </span>
+                    </button>
+                  ))}
+                {!searching && searchLimited && (
+                  <p className="border-t px-3 py-2 text-xs text-muted-foreground">
+                    Просмотрены последние {SEARCH_MAX_PAGES * HISTORY_PAGE} сообщений — глубже не искали.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setSearchOpen(true)}
+            aria-label="Поиск по диалогу"
+            title="Поиск по диалогу"
+          >
+            <Search className="size-4" aria-hidden />
+          </Button>
+        )}
         {isGroup && (
           <Button
             variant="ghost"
@@ -1332,15 +1539,30 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
           {messages === null && (
             <p className="py-8 text-center text-sm text-muted-foreground">Загрузка сообщений…</p>
           )}
-          {[...(messages ?? [])].filter((m) => !m.deleted).reverse().map((message) => {
+          {[...(messages ?? [])].filter((m) => !m.deleted).reverse().map((message, index, visible) => {
+            // Разделитель дня: первое видимое сообщение тоже подписываем,
+            // дальше — при смене календарного дня относительно предыдущего
+            const prev = index > 0 ? visible[index - 1] : null;
+            const dayDivider =
+              prev === null || !isSameDay(new Date(prev.timestamp), new Date(message.timestamp));
+            const divider = dayDivider && (
+              <div className="flex justify-center py-1">
+                <span className="rounded-full bg-secondary/70 px-3 py-1 text-xs text-muted-foreground">
+                  {dayLabelOf(message.timestamp)}
+                </span>
+              </div>
+            );
             if (message.system) {
               // Серверное событие группы: создание, вступление, выход, роли — без пузыря, по центру
               return (
-                <div key={message.id} className="flex justify-center py-1">
-                  <span className="rounded-full bg-secondary/70 px-3 py-1 text-xs text-muted-foreground">
-                    {message.plain}
-                  </span>
-                </div>
+                <Fragment key={message.id}>
+                  {divider}
+                  <div className="flex justify-center py-1">
+                    <span className="rounded-full bg-secondary/70 px-3 py-1 text-xs text-muted-foreground">
+                      {message.plain}
+                    </span>
+                  </div>
+                </Fragment>
               );
             }
             const own = message.username === currentUsername;
@@ -1350,11 +1572,14 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
             const reply = parseReplyText(message.plain);
             const attachment = parseAttachmentText(reply ? reply.body : message.plain);
             // Картинки без «рамки»: пузырь без отступов, фон общий, виден в швах
-            const flush = attachment !== null && attachment.items.some((m) => m.m.startsWith("image/"));
+            const flush = attachment !== null && attachment.items.some((m) => m.m.startsWith(IMAGE_MIME_PREFIX));
             const reactions = message.reactions ?? [];
             return (
-              <div key={message.id} className={`flex flex-col ${own ? "items-end" : "items-start"}`}>
+              <Fragment key={message.id}>
+                {divider}
+                <div className={`flex flex-col ${own ? "items-end" : "items-start"}`}>
                 <div
+                  data-message-id={message.id}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     setReactionMenu({ messageId: message.id, x: e.clientX, y: e.clientY });
@@ -1391,13 +1616,13 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
                             own={own}
                             cellClassName={
                               attachment.items.length > 1
-                                ? albumCellClass(attachment.items.length, i, meta.m.startsWith("image/"))
+                                ? albumCellClass(attachment.items.length, i, meta.m.startsWith(IMAGE_MIME_PREFIX))
                                 : undefined
                             }
                             imgClassName={
                               attachment.items.length === 2
                                 ? "w-full max-h-64"
-                                : attachment.items.length > 2 && meta.m.startsWith("image/")
+                                : attachment.items.length > 2 && meta.m.startsWith(IMAGE_MIME_PREFIX)
                                   ? "h-full w-full object-cover"
                                   : flush
                                     ? "max-h-72 max-w-full"
@@ -1458,7 +1683,8 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
                     })}
                   </div>
                 )}
-              </div>
+                </div>
+              </Fragment>
             );
           })}
           <div ref={bottomRef} />

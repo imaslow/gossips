@@ -81,6 +81,25 @@ export interface MessageDeletedEvent {
   messageId: string;
 }
 
+/** Пользователь появился в сети (имя — того, кто подключился). */
+export interface PresenceOnlineEvent {
+  type: "PRESENCE_ONLINE";
+  username: string;
+}
+
+/** Пользователь ушёл офлайн (имя — ушедшего); lastSeen — ISO-время последнего ухода. */
+export interface PresenceOfflineEvent {
+  type: "PRESENCE_OFFLINE";
+  username: string;
+  lastSeen: string;
+}
+
+/** Полный снимок online-аудитории — присылается самому подключившемуся. */
+export interface PresenceStateEvent {
+  type: "PRESENCE_STATE";
+  usernames: string[];
+}
+
 export type RealtimeEvent =
   | NewMessageEvent
   | ConversationUpdatedEvent
@@ -91,7 +110,10 @@ export type RealtimeEvent =
   | ReactionRemovedEvent
   | MembersChangedEvent
   | MessageEditedEvent
-  | MessageDeletedEvent;
+  | MessageDeletedEvent
+  | PresenceOnlineEvent
+  | PresenceOfflineEvent
+  | PresenceStateEvent;
 
 export interface RealtimeCallbacks {
   onEvent: (event: RealtimeEvent) => void;
@@ -156,7 +178,10 @@ export function connectRealtime(callbacks: RealtimeCallbacks): () => void {
           parsed.type === "REACTION_REMOVED" ||
           parsed.type === "MEMBERS_CHANGED" ||
           parsed.type === "MESSAGE_EDITED" ||
-          parsed.type === "MESSAGE_DELETED"
+          parsed.type === "MESSAGE_DELETED" ||
+          parsed.type === "PRESENCE_ONLINE" ||
+          parsed.type === "PRESENCE_OFFLINE" ||
+          parsed.type === "PRESENCE_STATE"
         ) {
           callbacks.onEvent(parsed);
         }

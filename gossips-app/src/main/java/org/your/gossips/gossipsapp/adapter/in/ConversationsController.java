@@ -8,6 +8,8 @@ import org.your.gossips.common.dto.ConversationCreateRequest;
 import org.your.gossips.common.dto.ConversationGroupCreateRequest;
 import org.your.gossips.common.dto.ConversationMember;
 import org.your.gossips.common.dto.ConversationRoleUpdateRequest;
+import org.your.gossips.common.dto.InviteJoinRequest;
+import org.your.gossips.common.dto.InviteRef;
 import org.your.gossips.common.dto.Message;
 import org.your.gossips.common.dto.MessageRequest;
 import org.your.gossips.common.dto.MessagesPage;
@@ -57,6 +59,17 @@ public class ConversationsController implements ConversationsApi {
                                                              ConversationRoleUpdateRequest conversationRoleUpdateRequest) {
         conversationService.changeRole(xUsername, conversationId, username, conversationRoleUpdateRequest.getRole().getValue());
         return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<InviteRef> createInvite(String xUsername, UUID conversationId) {
+        return ResponseEntity.status(org.springframework.http.HttpStatus.CREATED)
+                .body(new InviteRef().code(conversationService.createInvite(xUsername, conversationId)));
+    }
+
+    @Override
+    public ResponseEntity<Conversation> joinByInvite(String xUsername, InviteJoinRequest inviteJoinRequest) {
+        return ResponseEntity.ok(conversationService.joinByInvite(xUsername, inviteJoinRequest.getCode()));
     }
 
     @Override

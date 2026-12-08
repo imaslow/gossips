@@ -29,6 +29,8 @@ import org.your.gossips.common.dto.DeviceKeyBundle;
 import org.your.gossips.common.dto.DeviceKeyInfo;
 import org.your.gossips.common.dto.DeviceKeyUpsertRequest;
 import org.your.gossips.common.dto.VerificationInfo;
+import org.your.gossips.common.dto.InviteJoinRequest;
+import org.your.gossips.common.dto.InviteRef;
 import org.your.gossips.common.dto.KeyVerifyRequest;
 import org.your.gossips.common.dto.PrekeyPublishRequest;
 import org.your.gossips.common.dto.PrekeyPublishResult;
@@ -62,6 +64,54 @@ public class AppServiceClient {
                 .body(request)
                 .retrieve()
                 .body(Profile.class));
+    }
+
+    public void uploadAvatar(String username, String fileName, String mimeType, byte[] body) {
+        execute(() -> {
+            // ByteArrayResource с именем — одна multipart-часть "file";
+            // filename пробрасывается в Content-Disposition части
+            ByteArrayResource filePart = new ByteArrayResource(body) {
+                @Override
+                public String getFilename() {
+                    return fileName;
+                }
+            };
+            MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+            form.add(ApiPaths.Attachments.MULTIPART_PART, filePart);
+            return appRestClient.put()
+                    .uri(ApiPaths.Profiles.AVATAR_ME)
+                    .header(ApiHeaders.X_USERNAME, username)
+                    .contentType(MediaType.MULTIPART_FORM_DATA)
+                    .body(form)
+                    .retrieve()
+                    .toBodilessEntity();
+        });
+    }
+
+    public void deleteAvatar(String username) {
+        execute(() -> appRestClient.delete()
+                .uri(ApiPaths.Profiles.AVATAR_ME)
+                .header(ApiHeaders.X_USERNAME, username)
+                .retrieve()
+                .toBodilessEntity());
+    }
+
+    public DownloadedAttachment downloadAvatar(String username, String avatarOwner) {
+        return execute(() -> {
+            ResponseEntity<byte[]> response = appRestClient.get()
+                    .uri(ApiPaths.Profiles.AVATAR, avatarOwner)
+                    .header(ApiHeaders.X_USERNAME, username)
+                    .retrieve()
+                    .toEntity(byte[].class);
+            HttpHeaders headers = response.getHeaders();
+            String mimeType = headers.getFirst(ApiPaths.AttachmentHeaders.MIME_TYPE);
+            byte[] body = response.getBody() == null ? new byte[0] : response.getBody();
+            return new DownloadedAttachment(
+                    avatarOwner,
+                    mimeType == null ? ApiPaths.Attachments.DEFAULT_MIME_TYPE : mimeType,
+                    body.length,
+                    body);
+        });
     }
 
     public Conversation createConversation(String username, ConversationCreateRequest request) {
@@ -290,6 +340,23 @@ public class AppServiceClient {
                 .header(ApiHeaders.X_USERNAME, username)
                 .retrieve()
                 .toBodilessEntity());
+    }
+
+    public InviteRef createInvite(String username, UUID conversationId) {
+        return execute(() -> appRestClient.post()
+                .uri(ApiPaths.Conversations.INVITES, conversationId)
+                .header(ApiHeaders.X_USERNAME, username)
+                .retrieve()
+                .body(InviteRef.class));
+    }
+
+    public Conversation joinByInvite(String username, String code) {
+        return execute(() -> appRestClient.post()
+                .uri(ApiPaths.Conversations.JOIN)
+                .header(ApiHeaders.X_USERNAME, username)
+                .body(new InviteJoinRequest().code(code))
+                .retrieve()
+                .body(Conversation.class));
     }
 
     public DeviceKeyInfo publishDeviceKey(String username, UUID deviceId, DeviceKeyUpsertRequest request) {

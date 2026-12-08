@@ -4,38 +4,58 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import UserAvatar from "@/components/UserAvatar";
 import { api, ApiError } from "@/lib/api";
+import { invalidateAvatar, resolveAvatarUrl } from "@/lib/avatar";
+import { IMAGE_MIME_PREFIX } from "@/lib/attachments";
+import { useAuth } from "@/hooks/use-auth";
+import { getValidAccessToken } from "@/lib/session";
 import type { Profile } from "@/lib/types";
+
+/** Потолок тела аватара — зеркалит дефолт gossips.avatars.max-bytes в app-сервисе. */
+const MAX_AVATAR_BYTES = 1_048_576;
 
 interface ProfileDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** После сохранения — перечитать диалоги (displayName в списках). */
+  /** После сохранения — перечитать диалоги (displayName/аватар в списках). */
   onSaved: () => void;
 }
 
 /**
- * Редактирование собственного профиля: отображаемое имя (обязательно) и bio.
- * Username из JWT менять нельзя.
+ * Редактирование собственного профиля: отображаемое имя (обязательно), bio и аватар.
+ * Username из JWT менять нельзя. Аватар грузится отдельно от JSON-сохранения —
+ * файл уходит сразу, без кнопки «Сохранить».
  */
 export default function ProfileDialog({ open, onOpenChange, onSaved }: ProfileDialogProps) {
+  const { session } = useAuth();
+  const username = session?.username ?? "";
   const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) {
       return;
     }
     setError(null);
+    setAvatarError(null);
     api<Profile>("/api/profiles/me")
       .then((profile) => {
         setDisplayName(profile.displayName);
         setBio(profile.bio ?? "");
       })
       .catch(() => setError("Не удалось загрузить профиль"));
-  }, [open]);
+    if (username) {
+      resolveAvatarUrl(username)
+        .then(setAvatarUrl)
+        .catch(() => setAvatarUrl(null));
+    }
+  }, [open, username]);
 
   const save = async () => {
     if (busy || !displayName.trim()) {
@@ -57,13 +77,71 @@ export default function ProfileDialog({ open, onOpenChange, onSaved }: ProfileDi
     }
   };
 
+  const uploadAvatar = async (file: File) => {
+    if (avatarBusy) {
+      return;
+    }
+    setAvatarBusy(true);
+    setAvatarError(null);
+    try {
+      if (file.size > MAX_AVATAR_BYTES) {
+        throw new Error("Файл больше 1 МБ — выберите изображение меньше");
+      }
+      const form = new FormData();
+      form.append("file", file, file.name);
+      const token = await getValidAccessToken();
+      const response = await fetch("/api/profiles/me/avatar", {
+        method: "PUT",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: form,
+      });
+      if (!response.ok) {
+        let message = `HTTP ${response.status}`;
+        try {
+          const body = (await response.json()) as { message?: string };
+          if (body.message) {
+            message = body.message;
+          }
+        } catch {
+          // тела нет — оставляем "HTTP <status>"
+        }
+        throw new Error(message);
+      }
+      invalidateAvatar(username);
+      setAvatarUrl(await resolveAvatarUrl(username));
+      onSaved();
+    } catch (e) {
+      setAvatarError(e instanceof Error ? e.message : "Не удалось загрузить аватар");
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const removeAvatar = async () => {
+    if (avatarBusy) {
+      return;
+    }
+    setAvatarBusy(true);
+    setAvatarError(null);
+    try {
+      await api("/api/profiles/me/avatar", { method: "DELETE" });
+      invalidateAvatar(username);
+      setAvatarUrl(null);
+      onSaved();
+    } catch (e) {
+      setAvatarError(e instanceof ApiError ? e.message : "Не удалось удалить аватар");
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Профиль</DialogTitle>
           <DialogDescription>
-            Отображаемое имя видят собеседники в списках диалогов и переписке.
+            Отображаемое имя и фото видят собеседники в списках диалогов и переписке.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -73,6 +151,41 @@ export default function ProfileDialog({ open, onOpenChange, onSaved }: ProfileDi
             void save();
           }}
         >
+          <div className="flex items-center gap-4">
+            <UserAvatar username={username} label={displayName || username} className="size-14" />
+            <div className="space-y-2">
+              <Input
+                id="profile-avatar"
+                type="file"
+                accept={`${IMAGE_MIME_PREFIX}*`}
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) {
+                    void uploadAvatar(file);
+                  }
+                }}
+              />
+              <div className="flex gap-2">
+                <Label
+                  htmlFor="profile-avatar"
+                  className="inline-flex h-8 cursor-pointer items-center justify-center rounded-md border border-input bg-transparent px-3 text-xs font-medium transition-colors hover:bg-accent hover:text-accent-foreground"
+                >
+                  {avatarBusy ? "Подождите…" : avatarUrl ? "Сменить фото" : "Добавить фото"}
+                </Label>
+                {avatarUrl && (
+                  <Button type="button" variant="ghost" size="sm" disabled={avatarBusy} onClick={() => void removeAvatar()}>
+                    Удалить
+                  </Button>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">Изображение до 1 МБ.</p>
+              {avatarError && (
+                <p role="alert" className="text-sm text-destructive">{avatarError}</p>
+              )}
+            </div>
+          </div>
           <div className="space-y-2">
             <Label htmlFor="profile-name">Отображаемое имя</Label>
             <Input

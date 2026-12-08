@@ -8,6 +8,7 @@ import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 import org.springframework.web.util.UriComponentsBuilder;
 import org.your.gossips.common.security.JwtService;
+import org.your.gossips.gossipsapp.service.PresenceService;
 
 import java.net.URI;
 import java.util.List;
@@ -29,6 +30,7 @@ public class RealtimeSocketHandler extends TextWebSocketHandler {
 
     private final JwtService jwtService;
     private final WebSocketSessionRegistry registry;
+    private final PresenceService presenceService;
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
@@ -41,6 +43,7 @@ public class RealtimeSocketHandler extends TextWebSocketHandler {
         session.getAttributes().put(USERNAME_ATTRIBUTE, username);
         registry.register(username, session);
         log.debug("WS: {} подключился (сессия {})", username, session.getId());
+        presenceService.userConnected(username);
     }
 
     @Override
@@ -57,8 +60,11 @@ public class RealtimeSocketHandler extends TextWebSocketHandler {
     private void unregister(WebSocketSession session) {
         String username = (String) session.getAttributes().get(USERNAME_ATTRIBUTE);
         if (username != null) {
-            registry.unregister(username, session);
+            boolean offline = registry.unregister(username, session);
             log.debug("WS: {} отключился (сессия {})", username, session.getId());
+            if (offline) {
+                presenceService.userDisconnected(username);
+            }
         }
     }
 
