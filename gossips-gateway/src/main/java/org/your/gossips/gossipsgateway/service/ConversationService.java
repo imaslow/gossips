@@ -47,6 +47,18 @@ public interface ConversationService {
     /** Delivery receipt: клиент получателя подтвердил получение сообщений собеседника. */
     void markDelivered(String username, UUID conversationId);
 
+    /** Ставит реакцию на сообщение; повтор того же эмодзи — no-op. */
+    void addReaction(String username, UUID conversationId, UUID messageId, String emoji);
+
+    /** Снимает свою реакцию; снятие отсутствующей — no-op. */
+    void removeReaction(String username, UUID conversationId, UUID messageId, String emoji);
+
+    /** Заменяет тело своего сообщения; править можно только своё не-системное, не-удалённое. */
+    Message editMessage(String username, UUID conversationId, UUID messageId, MessageRequest request);
+
+    /** Мягко удаляет своё сообщение для всех (надгробие в истории). */
+    void deleteMessage(String username, UUID conversationId, UUID messageId);
+
     /** Эфемерный сигнал «печатает» — рассылается остальным участникам через realtime. */
     void signalTyping(String username, UUID conversationId);
 }

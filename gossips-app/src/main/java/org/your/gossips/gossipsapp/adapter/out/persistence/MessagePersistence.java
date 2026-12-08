@@ -3,6 +3,7 @@ package org.your.gossips.gossipsapp.adapter.out.persistence;
 import org.your.gossips.gossipsapp.adapter.out.model.StoredMessage;
 import org.your.gossips.gossipsapp.adapter.out.page.MessagePage;
 
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -44,4 +45,29 @@ public interface MessagePersistence {
      * @return число помеченных сообщений
      */
     int markDelivered(UUID conversationId, String recipientUsername);
+
+    /**
+     * true, если сообщение с таким id существует и принадлежит указанному диалогу.
+     */
+    boolean existsByIdAndConversationId(UUID messageId, UUID conversationId);
+
+    /**
+     * Сообщение по id в указанном диалоге — для проверок перед правкой/удалением/реакцией.
+     */
+    Optional<StoredMessage> findByIdAndConversationId(UUID messageId, UUID conversationId);
+
+    /**
+     * Заменяет тело сообщения и ставит edited_at (правка автора).
+     * Удалённые сообщения не правятся.
+     *
+     * @return true, если сообщение обновлено
+     */
+    boolean markEdited(UUID messageId, String content, boolean encrypted);
+
+    /**
+     * Удаление «для всех»: deleted_at + content стирается сразу. Идемпотентно.
+     *
+     * @return true, если сообщение удалено этим вызовом
+     */
+    boolean softDelete(UUID messageId);
 }

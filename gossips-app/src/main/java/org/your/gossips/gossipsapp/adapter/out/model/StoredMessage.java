@@ -9,6 +9,11 @@ import java.util.UUID;
  *
  * @param readAt      время прочтения собеседником; {@code null} — ещё не прочитано
  * @param deliveredAt время доставки клиенту собеседника (delivery receipt); {@code null} — ещё не доставлено
+ * @param replyToId   якорь ответа — сообщение, на которое отвечают; {@code null} — обычное сообщение.
+ *                    Текст цитаты хранится только внутри E2E-конверта
+ * @param editedAt    время последней правки автором; {@code null} — не редактировалось
+ * @param deletedAt   время удаления «для всех»; {@code null} — живое сообщение.
+ *                    При удалении content стирается сразу
  * @param encrypted   {@code true} — content это E2E-ciphertext (base64), сервер не видит plaintext
  * @param system      {@code true} — сервисное сообщение события группы (создание/состав/роли),
  *                    content читаемый текст, пишется только сервером
@@ -21,6 +26,9 @@ public record StoredMessage(
         UUID conversationId,
         OffsetDateTime readAt,
         OffsetDateTime deliveredAt,
+        UUID replyToId,
+        OffsetDateTime editedAt,
+        OffsetDateTime deletedAt,
         boolean encrypted,
         boolean system) {
 }

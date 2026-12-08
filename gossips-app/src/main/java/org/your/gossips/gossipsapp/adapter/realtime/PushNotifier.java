@@ -48,6 +48,42 @@ public interface PushNotifier {
     void pushDelivered(String toUsername, UUID conversationId, String deliveredUsername);
 
     /**
+     * Сообщает участникам, что на сообщение поставили реакцию: доставляется как
+     * REACTION_ADDED с messageId/emoji/username — клиенты обновляют агрегаты под
+     * сообщением без перезахода.
+     *
+     * @param toUsername     кому доставить (другой участник диалога)
+     * @param reactorUsername кто поставил реакцию — уходит в тело события
+     */
+    void pushReactionAdded(String toUsername, UUID conversationId, UUID messageId, String reactorUsername, String emoji);
+
+    /**
+     * Реакция снята: доставляется как REACTION_REMOVED с messageId/emoji/username.
+     *
+     * @param toUsername     кому доставить (другой участник диалога)
+     * @param reactorUsername кто снял реакцию — уходит в тело события
+     */
+    void pushReactionRemoved(String toUsername, UUID conversationId, UUID messageId, String reactorUsername, String emoji);
+
+    /**
+     * Сообщение изменено автором: доставляется как MESSAGE_EDITED с messageId и
+     * новым content — клиенты перерасшифровывают тело без перечитывания диалога.
+     * Отправляется всем участникам, включая автора (мульти-девайс).
+     *
+     * @param toUsername кому доставить (участник диалога, включая автора)
+     * @param content    новое тело сообщения (шифрованное или открытое)
+     */
+    void pushMessageEdited(String toUsername, UUID conversationId, UUID messageId, String content, boolean encrypted);
+
+    /**
+     * Сообщение удалено автором: доставляется как MESSAGE_DELETED с messageId —
+     * клиенты заменяют тело на надгробие. Отправляется всем участникам, включая автора.
+     *
+     * @param toUsername кому доставить (участник диалога, включая автора)
+     */
+    void pushMessageDeleted(String toUsername, UUID conversationId, UUID messageId);
+
+    /**
      * Состав или роли участников изменились (добавление/исключение/смена роли):
      * доставляется как MEMBERS_CHANGED — клиенты перечитывают список участников.
      * Для исключённого участника событие — сигнал, что диалог исчез из его списка.

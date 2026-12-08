@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { format } from "date-fns";
-import { ArrowLeft, Check, CheckCheck, History, Paperclip, Users } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, CornerUpLeft, Forward, History, Pencil, Paperclip, Trash2, Users, X } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,6 +35,8 @@ import { ensureKeyMaterial, exportPublicKeyBase64, identityKeyHash } from "@/lib
 import type { X3dhPeerDevice } from "@/lib/crypto";
 import { decryptMessage, encryptGroupMessage, encryptPersonalMessage, isGroupKeyDelivered, rotateGroupSenderKey, sessionPeerIdentity, type PersonalRecipient } from "@/lib/e2e";
 import { myDeviceId } from "@/lib/device";
+import { buildReplyMessage, parseReplyText, QUOTE_SNIPPET_MAX, type QuoteRef } from "@/lib/reply";
+import { encryptForConversation } from "@/lib/forward";
 import { fetchPeerBundle, fetchX3dhBundle, requireMyDevices } from "@/lib/keys";
 import type { Conversation, ConversationMember, DeviceKeyBundle, DeviceKeyInfo, Message, MessagesPage } from "@/lib/types";
 import type { LiveMessage } from "@/sections/MessengerView";
@@ -383,10 +385,36 @@ export interface DeliveredTick {
   conversationId: string;
 }
 
+/** Тик реакции: участник поставил/снял реакцию на конкретное сообщение. */
+export interface ReactionTick {
+  seq: number;
+  conversationId: string;
+  messageId: string;
+  username: string;
+  emoji: string;
+  added: boolean;
+}
+
 /** Тик «состав/роли группы изменились» — перечитываем участников и ключи. */
 export interface MembersTick {
   seq: number;
   conversationId: string;
+}
+
+/** Тик правки сообщения автором: новое тело едет в событии — перерасшифровываем. */
+export interface EditTick {
+  seq: number;
+  conversationId: string;
+  messageId: string;
+  content: string;
+  encrypted: boolean;
+}
+
+/** Тик удаления сообщения автором — тело заменяется надгробием. */
+export interface DeleteTick {
+  seq: number;
+  conversationId: string;
+  messageId: string;
 }
 
 interface ChatViewProps {
@@ -403,8 +431,14 @@ interface ChatViewProps {
   readTick?: ReadTick | null;
   /** Тик «доставлено» — клиент собеседника подтвердил получение. */
   deliveredTick?: DeliveredTick | null;
+  /** Тик реакции — участник поставил/снял реакцию на сообщение активного чата. */
+  reactionTick?: ReactionTick | null;
   /** Тик «состав группы изменился» — обновляем участников и ключи. */
   membersTick?: MembersTick | null;
+  /** Тик правки сообщения — перерасшифровываем новое тело, помечаем «изменено». */
+  editTick?: EditTick | null;
+  /** Тик удаления сообщения — заменяем тело на надгробие. */
+  deleteTick?: DeleteTick | null;
   /** Текущий пользователь вышел из активной группы — закрываем чат. */
   onLeft: () => void;
 }
@@ -417,12 +451,43 @@ const TYPING_THROTTLE_MS = 3000;
 const TYPING_VISIBLE_MS = 3500;
 const MESSAGES_BASE = (conversationId: string) => `/api/conversations/${conversationId}/messages`;
 
+/** Набор быстрых реакций из контекстного меню сообщения. */
+const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+
+/** Применяет/снимает реакцию участника на копии сообщения (чистая функция — общая для WS и локального тогла). */
+function applyReaction(
+  message: DisplayMessage,
+  emoji: string,
+  username: string,
+  added: boolean,
+): DisplayMessage {
+  const reactions = [...(message.reactions ?? [])];
+  const index = reactions.findIndex((r) => r.emoji === emoji);
+  if (added) {
+    if (index >= 0) {
+      if (!reactions[index].usernames.includes(username)) {
+        reactions[index] = { ...reactions[index], usernames: [...reactions[index].usernames, username] };
+      }
+    } else {
+      reactions.push({ emoji, usernames: [username] });
+    }
+  } else if (index >= 0) {
+    const usernames = reactions[index].usernames.filter((u) => u !== username);
+    if (usernames.length === 0) {
+      reactions.splice(index, 1);
+    } else {
+      reactions[index] = { ...reactions[index], usernames };
+    }
+  }
+  return { ...message, reactions };
+}
+
 /**
  * Переписка 1-на-1 или групповая. Все сообщения шифруются E2E: content на сервере —
  * base64(JSON), здесь расшифровываем своим приватным ключом (см. lib/crypto).
  * Для группы ключи всех участников запрашиваются по /members + /api/keys/{username}.
  */
-export default function ChatView({ conversation, currentUsername, onBack, onActivity, liveMessage, typingTick, readTick, deliveredTick, membersTick, onLeft }: ChatViewProps) {
+export default function ChatView({ conversation, currentUsername, onBack, onActivity, liveMessage, typingTick, readTick, deliveredTick, reactionTick, membersTick, editTick, deleteTick, onLeft }: ChatViewProps) {
   const isGroup = conversation.type === "group";
   const [messages, setMessages] = useState<DisplayMessage[] | null>(null);
   const [nextBeforeId, setNextBeforeId] = useState<string | null>(null);
@@ -443,6 +508,16 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
+  /** Контекстное меню реакций: на каком сообщении открыто и где (viewport-координаты). */
+  const [reactionMenu, setReactionMenu] = useState<{ messageId: string; x: number; y: number } | null>(null);
+  /** Сообщение, на которое отвечаем: плашка над композером и обёртка конверта. */
+  const [replyTarget, setReplyTarget] = useState<DisplayMessage | null>(null);
+  /** Сообщение, которое правим: черновик подставляется в композер, отправка идёт PATCH. */
+  const [editingTarget, setEditingTarget] = useState<DisplayMessage | null>(null);
+  /** Сообщение, которое пересылаем: открыт диалог выбора целевого чата. */
+  const [forwardSource, setForwardSource] = useState<DisplayMessage | null>(null);
+  /** Список диалогов для пересылки (null — грузим). */
+  const [forwardList, setForwardList] = useState<Conversation[] | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const scrollAdjust = useRef(0);
@@ -456,6 +531,9 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const myJoinedAtRef = useRef<string | null>(null);
   /** device_id этого браузера — identity-пара и расшифровка строго по нему. */
   const deviceId = myDeviceId();
+  /** Актуальная лента для асинхронных эффектов (WS-правка ищет автора сообщения). */
+  const messagesRef = useRef<DisplayMessage[] | null>(null);
+  messagesRef.current = messages;
 
   const decryptOne = useCallback(
     async (message: Message) => ({
@@ -497,6 +575,7 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
   const loadMessages = useCallback(async () => {
     setMessages(null);
     setNextBeforeId(null);
+    stickToBottomRef.current = true; // свежий диалог открываем у последнего сообщения
     await ensureJoinedAt();
     const page = await api<MessagesPage>(`${MESSAGES_BASE(conversation.id)}?limit=${HISTORY_PAGE}`);
     const decrypted: DisplayMessage[] = await Promise.all(page.messages.filter((m) => !isBeforeJoin(m)).map(decryptOne));
@@ -611,8 +690,28 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     }
   }, [messages]);
 
+  /** Пользователь у нижнего края — новые сообщения/загрузившиеся картинки держим внизу. */
+  const stickToBottomRef = useRef(true);
+  const scrollToBottom = () => bottomRef.current?.scrollIntoView({ block: "end" });
+
+  // Скролл вьюпорта переключает прилипание: уехал вверх читать историю — не дёргаем
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: "end" });
+    const viewport = listRef.current?.closest('[data-slot="scroll-area-viewport"]');
+    if (!viewport) {
+      return;
+    }
+    const onScroll = () => {
+      stickToBottomRef.current =
+        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 80;
+    };
+    viewport.addEventListener("scroll", onScroll, { passive: true });
+    return () => viewport.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (stickToBottomRef.current) {
+      scrollToBottom();
+    }
   }, [messages === null ? 0 : messages.length]);
 
   // Живое сообщение по WebSocket: расшифровываем, добавляем, помечаем прочитанным
@@ -670,6 +769,82 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
       ),
     );
   }, [deliveredTick, conversation.id, currentUsername]);
+
+  // Реакция по WS (поставил/снял кто-то из участников, включая наши другие устройства)
+  useEffect(() => {
+    if (!reactionTick || reactionTick.conversationId !== conversation.id) {
+      return;
+    }
+    setMessages((prev) =>
+      (prev ?? []).map((message) =>
+        message.id === reactionTick.messageId
+          ? applyReaction(message, reactionTick.emoji, reactionTick.username, reactionTick.added)
+          : message,
+      ),
+    );
+  }, [reactionTick, conversation.id]);
+
+  // Правка по WS: тело новое — расшифровываем как обычное входящее и подменяем.
+  // isOwn зависит от автора: своё правку (с другого устройства) гоним по send-цепочке,
+  // чужую — по receive-цепочке; автор едет в событии не всегда, ищем в ленте по id.
+  useEffect(() => {
+    if (!editTick || editTick.conversationId !== conversation.id) {
+      return;
+    }
+    const target = (messagesRef.current ?? []).find((m) => m.id === editTick.messageId);
+    const isOwnMessage = target?.username === currentUsername;
+    let cancelled = false;
+    void (async () => {
+      const plain = editTick.encrypted
+        ? await decryptMessage(await ensureKeyMaterial(deviceId), editTick.content, {
+            isOwn: isOwnMessage,
+            username: currentUsername,
+            senderUsername: target?.username ?? currentUsername,
+            deviceId,
+            groupId: isGroup ? conversation.id : undefined,
+          }).catch((e) => {
+            console.warn(`edit decrypt failed: id=${editTick.messageId}`, e);
+            return "⚠ Не удалось расшифровать";
+          })
+        : editTick.content;
+      if (cancelled) {
+        return;
+      }
+      setMessages((prev) =>
+        (prev ?? []).map((message) =>
+          message.id === editTick.messageId ? { ...message, plain, content: editTick.content, edited: true } : message,
+        ),
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [editTick, conversation.id, currentUsername, deviceId, isGroup]);
+
+  // Удаление по WS — сообщение исчезает из ленты (без надгробия: удалил и удалил)
+  useEffect(() => {
+    if (!deleteTick || deleteTick.conversationId !== conversation.id) {
+      return;
+    }
+    setMessages((prev) => (prev ?? []).filter((message) => message.id !== deleteTick.messageId));
+  }, [deleteTick, conversation.id]);
+
+  /**
+   * Переключение реакции: если наш логин уже среди реагировавших — снимаем (DELETE),
+   * иначе ставим (PUT). Локально применяем сразу (оптимистично): сервер себе
+   * событие не шлёт, а откат при ошибке — редкий случай, лечится рефетчем истории.
+   */
+  const toggleReaction = (message: DisplayMessage, emoji: string) => {
+    const mine = (message.reactions ?? []).find((r) => r.emoji === emoji)?.usernames.includes(currentUsername) ?? false;
+    setMessages((prev) =>
+      (prev ?? []).map((m) => (m.id === message.id ? applyReaction(m, emoji, currentUsername, !mine) : m)),
+    );
+    api(
+      `/api/conversations/${conversation.id}/messages/${message.id}/reactions/${encodeURIComponent(emoji)}`,
+      { method: mine ? "DELETE" : "PUT" },
+    ).catch(() => undefined);
+    setReactionMenu(null);
+  };
 
   // Состав/роли группы изменились (нашими руками или чужими) — перечитываем участников
   useEffect(() => {
@@ -796,12 +971,40 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
     oneTimePrekeyId: bundle.oneTimePrekey?.keyId,
   });
 
+  /** Срез текста сообщения для цитаты: одна строка, до QUOTE_SNIPPET_MAX символов. */
+  const snippetOf = (m: DisplayMessage): string => {
+    const attachment = parseAttachmentText(m.plain);
+    const raw = attachment ? (attachment.caption ?? "Вложение") : m.plain;
+    const oneLine = raw.replace(/\s+/g, " ").trim();
+    return oneLine.length > QUOTE_SNIPPET_MAX ? `${oneLine.slice(0, QUOTE_SNIPPET_MAX - 1)}…` : oneLine;
+  };
+
+  /** Ссылка на цитату для конверта ответа. */
+  const quoteOf = (m: DisplayMessage): QuoteRef => ({ id: m.id, u: m.username, x: snippetOf(m) });
+
+  /** Отображаемое имя автора цитаты («Вы» для своих; чужой не из чата — логин). */
+  const quoteAuthorName = (username: string): string => {
+    if (username === currentUsername) {
+      return "Вы";
+    }
+    const fromMembers = isGroup ? members?.find((m) => m.username === username)?.displayName : undefined;
+    if (fromMembers) {
+      return fromMembers;
+    }
+    if (!isGroup && username === conversation.peer) {
+      return conversation.displayName || username;
+    }
+    return username;
+  };
+
   /**
    * Шифрует plaintext нужным конвертом и сохраняет сообщение на сервере.
    * Личное (v=5, ratchet) / групповое (v=6, sender keys). Связки перечитываем
    * на каждой отправке: молча шифровать на устаревший состав или prekey нельзя.
    */
   const deliverText = async (text: string) => {
+    const quote = replyTarget ? quoteOf(replyTarget) : null;
+    const body = buildReplyMessage(text, quote);
     const material = await ensureKeyMaterial(deviceId);
     const content = isGroup
       ? await encryptGroupMessage(
@@ -809,27 +1012,32 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
           deviceId,
           conversation.id,
           await buildGroupMembers(),
-          text,
+          body,
         )
       : await encryptPersonalMessage(
           material,
           deviceId,
           await buildPersonalRecipients(material, conversation.peer ?? "", currentUsername),
-          text,
+          body,
         );
     const stored = await api<Message>(MESSAGES_BASE(conversation.id), {
       method: "POST",
-      body: { content, encrypted: true },
+      body: { content, encrypted: true, replyToId: quote?.id ?? null },
     });
     // Локальное эхо: свой текст показываем как есть (серверное тело — шифротекст).
     // Дедуп по id: WS-эхо отправителю может прийти раньше ответа POST.
     setMessages((prev) =>
-      prev?.some((m) => m.id === stored.id) ? prev : [{ ...stored, plain: text }, ...(prev ?? [])],
+      prev?.some((m) => m.id === stored.id) ? prev : [{ ...stored, plain: body }, ...(prev ?? [])],
     );
+    setReplyTarget(null);
     onActivity();
   };
 
   const send = async () => {
+    if (editingTarget) {
+      await submitEdit();
+      return;
+    }
     const text = draft.trim();
     if (!text || !ready || sending) {
       return;
@@ -841,6 +1049,110 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
       setDraft("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось отправить сообщение");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  /**
+   * Правка своего сообщения: шифруем новое тело тем же конвертом, что обычную
+   * отправку (ratchet-цепочка поддерживает out-of-order), сохраняем через PATCH.
+   * Локально подменяем тело сразу — WS-эхо автору придёт идемпотентно.
+   */
+  const submitEdit = async () => {
+    const text = draft.trim();
+    const target = editingTarget;
+    if (!text || !target || sending) {
+      return;
+    }
+    setSending(true);
+    setError(null);
+    try {
+      const material = await ensureKeyMaterial(deviceId);
+      const content = isGroup
+        ? await encryptGroupMessage(material, deviceId, conversation.id, await buildGroupMembers(), text)
+        : await encryptPersonalMessage(
+            material,
+            deviceId,
+            await buildPersonalRecipients(material, conversation.peer ?? "", currentUsername),
+            text,
+          );
+      const stored = await api<Message>(`${MESSAGES_BASE(conversation.id)}/${target.id}`, {
+        method: "PATCH",
+        body: { content, encrypted: true },
+      });
+      setMessages((prev) =>
+        (prev ?? []).map((m) => (m.id === stored.id ? { ...m, ...stored, plain: text } : m)),
+      );
+      setEditingTarget(null);
+      setDraft("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось изменить сообщение");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  /** Удаление своего сообщения для всех: сразу DELETE, сообщение исчезает из ленты. */
+  const removeMessage = async (target: DisplayMessage) => {
+    setError(null);
+    try {
+      await api(`${MESSAGES_BASE(conversation.id)}/${target.id}`, { method: "DELETE" });
+      setMessages((prev) => (prev ?? []).filter((m) => m.id !== target.id));
+      if (editingTarget?.id === target.id) {
+        setEditingTarget(null);
+        setDraft("");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось удалить сообщение");
+    }
+  };
+
+  /** Вход в режим правки: черновик = текущему тексту, ответ отменяем. */
+  const startEdit = (target: DisplayMessage) => {
+    setEditingTarget(target);
+    setDraft(target.plain);
+    setReplyTarget(null);
+  };
+
+  /** Открывает диалог выбора целевого чата для пересылки. */
+  const startForward = (target: DisplayMessage) => {
+    setForwardSource(target);
+    setForwardList(null);
+    api<Conversation[]>("/api/conversations")
+      .then(setForwardList)
+      .catch(() => setForwardList([]));
+  };
+
+  /**
+   * Пересылка в выбранный диалог: тело (plain — текст или JSON вложения,
+   * ссылка на attachment валидна в любом диалоге) оборачивается атрибуцией
+   * автора и шифруется обычным конвертом целевого чата. Серверный replyToId
+   * не ставим: якорь живёт в другом диалоге, сервер бы отклонил его как 404.
+   */
+  const doForward = async (target: Conversation) => {
+    const source = forwardSource;
+    if (!source || sending) {
+      return;
+    }
+    setSending(true);
+    setError(null);
+    try {
+      const body = buildReplyMessage(source.plain, quoteOf(source));
+      const content = await encryptForConversation(target, currentUsername, deviceId, body);
+      const stored = await api<Message>(MESSAGES_BASE(target.id), {
+        method: "POST",
+        body: { content, encrypted: true, replyToId: null },
+      });
+      // Цель — открытый чат: локальное эхо (серверное тело — шифротекст)
+      if (target.id === conversation.id) {
+        setMessages((prev) =>
+          prev && !prev.some((m) => m.id === stored.id) ? [{ ...stored, plain: body }, ...prev] : prev,
+        );
+      }
+      setForwardSource(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось переслать сообщение");
     } finally {
       setSending(false);
     }
@@ -998,7 +1310,17 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
           min-h-0 обязателен: без него flex-элемент растёт по контенту
           за пределы вьюпорта и ползунок не появляется. */}
       <ScrollArea className="min-h-0 flex-1">
-        <div ref={listRef} className="flex flex-col gap-1.5 p-4">
+        <div
+          ref={listRef}
+          className="flex flex-col gap-1.5 p-4"
+          // Картинки вложений догружаются после скролла — досвечиваем низ,
+          // если пользователь не ушёл читать историю (stickToBottom)
+          onLoadCapture={() => {
+            if (stickToBottomRef.current) {
+              scrollToBottom();
+            }
+          }}
+        >
           {messages !== null && nextBeforeId !== null && (
             <div className="pb-1 text-center">
               <Button variant="ghost" size="sm" disabled={loadingOlder} onClick={() => void loadOlder()}>
@@ -1010,7 +1332,7 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
           {messages === null && (
             <p className="py-8 text-center text-sm text-muted-foreground">Загрузка сообщений…</p>
           )}
-          {[...(messages ?? [])].reverse().map((message) => {
+          {[...(messages ?? [])].filter((m) => !m.deleted).reverse().map((message) => {
             if (message.system) {
               // Серверное событие группы: создание, вступление, выход, роли — без пузыря, по центру
               return (
@@ -1025,12 +1347,18 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
             const author = isGroup && !own
               ? members?.find((m) => m.username === message.username)?.displayName || message.username
               : null;
-            const attachment = parseAttachmentText(message.plain);
+            const reply = parseReplyText(message.plain);
+            const attachment = parseAttachmentText(reply ? reply.body : message.plain);
             // Картинки без «рамки»: пузырь без отступов, фон общий, виден в швах
             const flush = attachment !== null && attachment.items.some((m) => m.m.startsWith("image/"));
+            const reactions = message.reactions ?? [];
             return (
-              <div key={message.id} className={`flex ${own ? "justify-end" : "justify-start"}`}>
+              <div key={message.id} className={`flex flex-col ${own ? "items-end" : "items-start"}`}>
                 <div
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setReactionMenu({ messageId: message.id, x: e.clientX, y: e.clientY });
+                  }}
                   className={`max-w-[75%] rounded-2xl text-[15px] leading-relaxed ${
                     own ? "rounded-br-sm bg-primary text-primary-foreground" : "rounded-bl-sm bg-secondary"
                   } ${flush ? "overflow-hidden" : "px-3.5 py-2"}`}
@@ -1039,6 +1367,18 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
                     <p className={`mb-0.5 text-xs font-semibold text-primary/80 ${flush ? "px-3.5 pt-2" : ""}`}>
                       {author}
                     </p>
+                  )}
+                  {reply && (
+                    <div
+                      className={`mb-1.5 rounded-lg border-l-2 border-primary/60 bg-foreground/5 px-2 py-1 ${
+                        flush ? "mx-3.5 mt-2" : ""
+                      }`}
+                    >
+                      <p className="truncate text-xs font-semibold text-primary/90">
+                        {quoteAuthorName(reply.quote.u)}
+                      </p>
+                      <p className="truncate text-xs opacity-75">{reply.quote.x}</p>
+                    </div>
                   )}
                   {attachment ? (
                     <>
@@ -1073,7 +1413,7 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
                       )}
                     </>
                   ) : (
-                    <p className="break-words whitespace-pre-wrap">{message.plain}</p>
+                    <p className="break-words whitespace-pre-wrap">{reply ? reply.body : message.plain}</p>
                   )}
                   <div
                     className={`mt-1 flex items-center justify-end gap-1 text-[11px] ${
@@ -1081,10 +1421,11 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
                     } ${flush ? "px-3.5 pb-2" : ""}`}
                   >
                     {format(new Date(message.timestamp), "HH:mm")}
+                    {message.edited && <span className="italic">изменено</span>}
                     {own &&
                       (message.read ? (
-                        // Прочитано — две зелёные галочки
-                        <CheckCheck className="size-3 text-green-300" aria-label="Прочитано" />
+                        // Прочитано — две тёмно-синие галочки (светлые тона сливались с зелёным фоном)
+                        <CheckCheck className="size-3 text-blue-800" aria-label="Прочитано" />
                       ) : message.delivered ? (
                         // Доставлено клиенту собеседника — две обычные
                         <CheckCheck className="size-3" aria-label="Доставлено" />
@@ -1094,6 +1435,29 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
                       ))}
                   </div>
                 </div>
+                {reactions.length > 0 && (
+                  <div className="mt-1 flex max-w-[75%] flex-wrap gap-1">
+                    {reactions.map((reaction) => {
+                      const mine = reaction.usernames.includes(currentUsername);
+                      return (
+                        <button
+                          key={reaction.emoji}
+                          type="button"
+                          onClick={() => toggleReaction(message, reaction.emoji)}
+                          aria-label={`Реакция ${reaction.emoji}: ${reaction.usernames.length}`}
+                          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-colors ${
+                            mine
+                              ? "border-primary/60 bg-primary/15 text-foreground"
+                              : "border-transparent bg-secondary/80 text-muted-foreground hover:bg-secondary"
+                          }`}
+                        >
+                          <span aria-hidden>{reaction.emoji}</span>
+                          <span>{reaction.usernames.length}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -1101,8 +1465,173 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
         </div>
       </ScrollArea>
 
+      {/* Контекстное меню реакций: правый клик/долгое нажатие на сообщение */}
+      {reactionMenu && (
+        <>
+          <div
+            className="fixed inset-0 z-40"
+            onClick={() => setReactionMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setReactionMenu(null);
+            }}
+          />
+          <div
+            role="menu"
+            aria-label="Действия с сообщением"
+            className="fixed z-50 flex flex-col gap-1 rounded-2xl border bg-background p-1.5 shadow-lg"
+            style={{
+              left: Math.min(reactionMenu.x, window.innerWidth - 260),
+              top: Math.max(reactionMenu.y - 210, 8),
+            }}
+          >
+            <div className="flex items-center gap-1">
+              {REACTION_EMOJIS.map((emoji) => {
+                const target = (messages ?? []).find((m) => m.id === reactionMenu.messageId);
+                const mine =
+                  target?.reactions?.find((r) => r.emoji === emoji)?.usernames.includes(currentUsername) ?? false;
+                return (
+                  <button
+                    key={emoji}
+                    type="button"
+                    role="menuitem"
+                    aria-label={`Поставить реакцию ${emoji}${mine ? " (снять)" : ""}`}
+                    title={mine ? "Снять реакцию" : "Поставить реакцию"}
+                    onClick={() => target && toggleReaction(target, emoji)}
+                    className={`rounded-full px-1.5 py-0.5 text-lg leading-none transition-colors hover:bg-secondary ${
+                      mine ? "bg-primary/15" : ""
+                    }`}
+                  >
+                    <span aria-hidden>{emoji}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="h-px w-full bg-border" aria-hidden />
+            <div className="flex flex-col">
+              <button
+                type="button"
+                role="menuitem"
+                aria-label="Ответить на сообщение"
+                title="Ответить"
+                onClick={() => {
+                  const target = (messages ?? []).find((m) => m.id === reactionMenu.messageId);
+                  if (target) {
+                    setReplyTarget(target);
+                  }
+                  setReactionMenu(null);
+                }}
+                className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm transition-colors hover:bg-secondary"
+              >
+                <CornerUpLeft className="size-4" aria-hidden />
+                Ответить
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                aria-label="Переслать сообщение"
+                title="Переслать"
+                onClick={() => {
+                  const target = (messages ?? []).find((m) => m.id === reactionMenu.messageId);
+                  if (target) {
+                    startForward(target);
+                  }
+                  setReactionMenu(null);
+                }}
+                className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm transition-colors hover:bg-secondary"
+              >
+                <Forward className="size-4" aria-hidden />
+                Переслать
+              </button>
+              {(() => {
+                const target = (messages ?? []).find((m) => m.id === reactionMenu.messageId);
+                if (!target || target.username !== currentUsername) {
+                  return null;
+                }
+                const editable = parseAttachmentText(target.plain) === null;
+                return (
+                  <>
+                    {editable && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label="Изменить сообщение"
+                        title="Изменить"
+                        onClick={() => {
+                          startEdit(target);
+                          setReactionMenu(null);
+                        }}
+                        className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm transition-colors hover:bg-secondary"
+                      >
+                        <Pencil className="size-4" aria-hidden />
+                        Изменить
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      aria-label="Удалить сообщение"
+                      title="Удалить"
+                      onClick={() => {
+                        void removeMessage(target);
+                        setReactionMenu(null);
+                      }}
+                      className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm text-destructive transition-colors hover:bg-secondary"
+                    >
+                      <Trash2 className="size-4" aria-hidden />
+                      Удалить
+                    </button>
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+        </>
+      )}
+
       {/* Композер */}
-      <div className="border-t p-3">
+      {editingTarget && (
+        <div className="flex items-center gap-2 border-t bg-secondary/40 px-3 py-1.5 text-xs">
+          <Pencil className="size-3.5 shrink-0 text-primary" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-primary">Изменение сообщения</p>
+            <p className="truncate text-muted-foreground">{snippetOf(editingTarget)}</p>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-6"
+            onClick={() => {
+              setEditingTarget(null);
+              setDraft("");
+            }}
+            aria-label="Отменить правку"
+            title="Отменить правку"
+          >
+            <X className="size-3.5" aria-hidden />
+          </Button>
+        </div>
+      )}
+      {replyTarget && (
+        <div className="flex items-center gap-2 border-t bg-secondary/40 px-3 py-1.5 text-xs">
+          <CornerUpLeft className="size-3.5 shrink-0 text-primary" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-primary">{quoteAuthorName(replyTarget.username)}</p>
+            <p className="truncate text-muted-foreground">{snippetOf(replyTarget)}</p>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-6"
+            onClick={() => setReplyTarget(null)}
+            aria-label="Отменить ответ"
+            title="Отменить ответ"
+          >
+            <X className="size-3.5" aria-hidden />
+          </Button>
+        </div>
+      )}
+      <div className={`p-3 ${replyTarget || editingTarget ? "" : "border-t"}`}>
         <form
           className="flex items-center gap-2"
           onSubmit={(e) => {
@@ -1151,7 +1680,7 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
             autoComplete="off"
           />
           <Button type="submit" disabled={!ready || !draft.trim() || sending}>
-            {sending ? "…" : "Отправить"}
+            {sending ? "…" : editingTarget ? "Сохранить" : "Отправить"}
           </Button>
         </form>
       </div>
@@ -1173,6 +1702,44 @@ export default function ChatView({ conversation, currentUsername, onBack, onActi
           }
         }}
       />
+
+      {/* Пересылка: выбор целевого диалога */}
+      <Dialog
+        open={forwardSource !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setForwardSource(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Переслать сообщение</DialogTitle>
+          </DialogHeader>
+          <div className="flex max-h-72 flex-col gap-0.5 overflow-y-auto">
+            {forwardList === null && (
+              <p className="py-4 text-center text-sm text-muted-foreground">Загрузка диалогов…</p>
+            )}
+            {forwardList !== null &&
+              forwardList.filter((c) => c.id !== conversation.id).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  disabled={sending}
+                  onClick={() => void doForward(c)}
+                  className="flex items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors hover:bg-secondary disabled:opacity-50"
+                >
+                  <span aria-hidden>{c.type === "group" ? "👥" : "👤"}</span>
+                  <span className="truncate">{c.title || c.displayName || c.peer || c.id}</span>
+                </button>
+              ))}
+            {forwardList !== null &&
+              forwardList.filter((c) => c.id !== conversation.id).length === 0 && (
+                <p className="py-4 text-center text-sm text-muted-foreground">Других диалогов пока нет</p>
+              )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {isGroup && (
         <MembersDialog

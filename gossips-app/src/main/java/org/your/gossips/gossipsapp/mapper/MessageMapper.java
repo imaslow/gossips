@@ -15,6 +15,8 @@ public interface MessageMapper {
     @Mapping(target = "timestamp", source = "createdAt")
     @Mapping(target = "read", expression = "java(storedMessage.readAt() != null)")
     @Mapping(target = "delivered", expression = "java(storedMessage.deliveredAt() != null)")
+    @Mapping(target = "edited", expression = "java(storedMessage.editedAt() != null)")
+    @Mapping(target = "deleted", expression = "java(storedMessage.deletedAt() != null)")
     Message toDto(StoredMessage storedMessage);
     // encrypted маппится по имени автоматически
 }

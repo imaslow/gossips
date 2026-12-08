@@ -67,6 +67,20 @@ export interface Message {
   encrypted: boolean;
   /** Серверное сообщение события группы (создание/состав/роли) — текст показываем как есть. */
   system?: boolean;
+  /** Агрегированные реакции: эмодзи + логины реагировавших. */
+  reactions?: MessageReaction[];
+  /** Якорь ответа — id сообщения, на которое отвечают (null — обычное). */
+  replyToId?: string | null;
+  /** Автор заменил тело после отправки — клиент перерасшифровывает и помечает «изменено». */
+  edited?: boolean;
+  /** Сообщение удалено автором — вместо тела показываем надгробие. */
+  deleted?: boolean;
+}
+
+/** Одна реакция: эмодзи и кто поставил (свой статус клиент ищет по своему логину). */
+export interface MessageReaction {
+  emoji: string;
+  usernames: string[];
 }
 
 export interface MessageRequest {
@@ -74,6 +88,8 @@ export interface MessageRequest {
   content: string;
   /** true — content это base64(JSON) E2E-шифротекст. */
   encrypted?: boolean;
+  /** Якорь ответа — сообщение, на которое отвечают. */
+  replyToId?: string | null;
 }
 
 /** Публичный ключ E2E одного устройства пользователя. */

@@ -72,11 +72,60 @@ public class WebSocketPushNotifier implements PushNotifier {
     }
 
     @Override
+    public void pushReactionAdded(String toUsername, UUID conversationId, UUID messageId,
+                                  String reactorUsername, String emoji) {
+        pushReaction(toUsername, conversationId, messageId, reactorUsername, emoji, WsEvents.Types.REACTION_ADDED);
+    }
+
+    @Override
+    public void pushReactionRemoved(String toUsername, UUID conversationId, UUID messageId,
+                                    String reactorUsername, String emoji) {
+        pushReaction(toUsername, conversationId, messageId, reactorUsername, emoji, WsEvents.Types.REACTION_REMOVED);
+    }
+
+    @Override
+    public void pushMessageEdited(String toUsername, UUID conversationId, UUID messageId,
+                                  String content, boolean encrypted) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put(WsEvents.Fields.TYPE, WsEvents.Types.MESSAGE_EDITED);
+        envelope.put(WsEvents.Fields.CONVERSATION_ID, conversationId.toString());
+        envelope.put(WsEvents.Fields.MESSAGE_ID, messageId.toString());
+        envelope.put(WsEvents.Fields.CONTENT, content);
+        envelope.put(WsEvents.Fields.ENCRYPTED, encrypted);
+        log.debug("WS → '{}': MESSAGE_EDITED (conv {}, сообщение {})", toUsername, conversationId, messageId);
+        registry.sendToUser(toUsername, envelope);
+    }
+
+    @Override
+    public void pushMessageDeleted(String toUsername, UUID conversationId, UUID messageId) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put(WsEvents.Fields.TYPE, WsEvents.Types.MESSAGE_DELETED);
+        envelope.put(WsEvents.Fields.CONVERSATION_ID, conversationId.toString());
+        envelope.put(WsEvents.Fields.MESSAGE_ID, messageId.toString());
+        log.debug("WS → '{}': MESSAGE_DELETED (conv {}, сообщение {})", toUsername, conversationId, messageId);
+        registry.sendToUser(toUsername, envelope);
+    }
+
+    @Override
     public void pushMembersChanged(String toUsername, UUID conversationId) {
         Map<String, Object> envelope = new LinkedHashMap<>();
         envelope.put(WsEvents.Fields.TYPE, WsEvents.Types.MEMBERS_CHANGED);
         envelope.put(WsEvents.Fields.CONVERSATION_ID, conversationId.toString());
         log.debug("WS → '{}': MEMBERS_CHANGED (conv {})", toUsername, conversationId);
+        registry.sendToUser(toUsername, envelope);
+    }
+
+    /** Общий конверт реакций: REACTION_ADDED/REACTION_REMOVED с messageId/emoji/username. */
+    private void pushReaction(String toUsername, UUID conversationId, UUID messageId,
+                              String reactorUsername, String emoji, String type) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put(WsEvents.Fields.TYPE, type);
+        envelope.put(WsEvents.Fields.CONVERSATION_ID, conversationId.toString());
+        envelope.put(WsEvents.Fields.MESSAGE_ID, messageId.toString());
+        envelope.put(WsEvents.Fields.USERNAME, reactorUsername);
+        envelope.put(WsEvents.Fields.EMOJI, emoji);
+        log.debug("WS → '{}': {} (conv {}, сообщение {}, '{}' → {})",
+                toUsername, type, conversationId, messageId, reactorUsername, emoji);
         registry.sendToUser(toUsername, envelope);
     }
 

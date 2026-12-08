@@ -309,6 +309,154 @@ paths:
         '403':
           description: Not a conversation member
 
+  /api/conversations/{conversationId}/messages/{id}/reactions/{emoji}:
+    put:
+      tags:
+        - Conversations
+      summary: Add reaction to message
+      description: Adds the caller's reaction with the given emoji. Adding the same emoji twice is a no-op. Only conversation members. Others are notified via REACTION_ADDED WS event.
+      operationId: addReaction
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: emoji
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 16
+      responses:
+        '204':
+          description: Reaction added (or already present)
+        '403':
+          description: Not a conversation member
+        '404':
+          description: No such message in the conversation
+    delete:
+      tags:
+        - Conversations
+      summary: Remove own reaction from message
+      description: Removes the caller's reaction with the given emoji. Removing an absent reaction is a no-op. Others are notified via REACTION_REMOVED WS event.
+      operationId: removeReaction
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: emoji
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 16
+      responses:
+        '204':
+          description: Reaction removed (or was absent)
+        '403':
+          description: Not a conversation member
+
+  /api/conversations/{conversationId}/messages/{id}:
+    patch:
+      tags:
+        - Conversations
+      summary: Edit own message
+      description: Replaces the content of the caller's own message (a new E2E body). Only conversation members, own non-system, non-deleted messages. Others are notified via MESSAGE_EDITED.
+      operationId: editMessage
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageRequest'
+      responses:
+        '200':
+          description: Message after edit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '403':
+          description: Not a member or not the author
+        '404':
+          description: No such message in the conversation
+    delete:
+      tags:
+        - Conversations
+      summary: Delete own message for everyone
+      description: Wipes the content and marks the message deleted (tombstone). Only conversation members, own non-deleted messages. Others are notified via MESSAGE_DELETED.
+      operationId: deleteMessage
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Message deleted (or was already deleted)
+        '403':
+          description: Not a member or not the author
+
   /api/conversations/{conversationId}/attachments:
     post:
       tags:
@@ -1351,7 +1499,40 @@ components:
           type: boolean
           description: True if this is a server-written service message (group events like creation, joins, roles) — content is readable text, never encrypted. Clients never send this flag.
           example: false
+        reactions:
+          type: array
+          description: Aggregated reactions of members; each emoji with the usernames who reacted (no per-requester flag — the client checks own username in the list)
+          items:
+            $ref: '#/components/schemas/MessageReaction'
+        replyToId:
+          type: string
+          nullable: true
+          description: Message this one replies to (anchor; the quote text itself travels inside the E2E envelope)
+          example: 550e8400-e29b-41d4-a716-446655440000
+        edited:
+          type: boolean
+          description: True if the author replaced the content after sending (new E2E body); clients re-decrypt and show an «edited» mark
+          example: false
+        deleted:
+          type: boolean
+          description: True if the message was deleted for everyone — content is wiped on the server, clients render a tombstone
+          example: false
       description: Chat message
+
+    MessageReaction:
+      type: object
+      properties:
+        emoji:
+          type: string
+          description: Reaction emoji (single grapheme)
+          example: "👍"
+        usernames:
+          type: array
+          items:
+            type: string
+          description: Members who reacted with this emoji
+          example: ["alex123", "bob"]
+      description: One reaction emoji with its reactors
 
     MessagesPage:
       type: object
@@ -1387,5 +1568,10 @@ components:
           type: boolean
           default: false
           description: True if content is E2E ciphertext (base64)
-          example: true
+        replyToId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Reply anchor — the message being answered; must exist in the same conversation. The quote text travels inside the E2E envelope
+          example: 550e8400-e29b-41d4-a716-446655440000
       description: Message creation request

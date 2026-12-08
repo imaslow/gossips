@@ -8,6 +8,7 @@ import org.your.gossips.common.dto.Message;
 import org.your.gossips.common.dto.MessagesPage;
 import org.your.gossips.gossipsapp.exception.AccessDeniedException;
 import org.your.gossips.gossipsapp.exception.LastAdminException;
+import org.your.gossips.gossipsapp.exception.MessageNotFoundException;
 import org.your.gossips.gossipsapp.service.ConversationService;
 
 import java.util.List;
@@ -49,7 +50,7 @@ class ConversationServiceTests extends PostgresIT {
 
         assertThatThrownBy(() -> conversationService.getMessages("outsider", conversation.getId(), null, 10))
                 .isInstanceOf(AccessDeniedException.class);
-        assertThatThrownBy(() -> conversationService.sendMessage("outsider", conversation.getId(), "hi", false))
+        assertThatThrownBy(() -> conversationService.sendMessage("outsider", conversation.getId(), "hi", false, null))
                 .isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(() -> conversationService.markRead("outsider", conversation.getId()))
                 .isInstanceOf(AccessDeniedException.class);
@@ -61,8 +62,8 @@ class ConversationServiceTests extends PostgresIT {
     void sendMessageKeepsEncryptedFlag() {
         Conversation conversation = conversationService.create("enc-a", "enc-b");
 
-        Message plain = conversationService.sendMessage("enc-a", conversation.getId(), "hello", false);
-        Message encrypted = conversationService.sendMessage("enc-b", conversation.getId(), "ciphertext", true);
+        Message plain = conversationService.sendMessage("enc-a", conversation.getId(), "hello", false, null);
+        Message encrypted = conversationService.sendMessage("enc-b", conversation.getId(), "ciphertext", true, null);
 
         assertThat(plain.getEncrypted()).isFalse();
         assertThat(encrypted.getEncrypted()).isTrue();
@@ -71,8 +72,8 @@ class ConversationServiceTests extends PostgresIT {
     @Test
     void unreadCountTracksPeerMessagesAndMarkReadClearsThem() {
         Conversation conversation = conversationService.create("unread-a", "unread-b");
-        conversationService.sendMessage("unread-a", conversation.getId(), "one", false);
-        conversationService.sendMessage("unread-a", conversation.getId(), "two", false);
+        conversationService.sendMessage("unread-a", conversation.getId(), "one", false, null);
+        conversationService.sendMessage("unread-a", conversation.getId(), "two", false, null);
 
         Conversation forBob = onlyConversation(conversationService.findAll("unread-b"));
         assertThat(forBob.getUnreadCount()).isEqualTo(2);
@@ -89,8 +90,8 @@ class ConversationServiceTests extends PostgresIT {
     @Test
     void markDeliveredFlagsPeerMessagesButNotOwn() {
         Conversation conversation = conversationService.create("dlv-a", "dlv-b");
-        conversationService.sendMessage("dlv-a", conversation.getId(), "one", false);
-        conversationService.sendMessage("dlv-b", conversation.getId(), "own", false);
+        conversationService.sendMessage("dlv-a", conversation.getId(), "one", false, null);
+        conversationService.sendMessage("dlv-b", conversation.getId(), "own", false, null);
 
         // до подтверждения получателя — не доставлено
         Message before = conversationService.getMessages("dlv-b", conversation.getId(), null, 10).getMessages().getFirst();
@@ -116,10 +117,169 @@ class ConversationServiceTests extends PostgresIT {
     }
 
     @Test
+    void reactionsAggregateByEmojiAndToggle() {
+        Conversation conversation = conversationService.create("react-a", "react-b");
+        Message sent = conversationService.sendMessage("react-a", conversation.getId(), "hello", false, null);
+
+        // реакция от получателя видна обеим сторонам
+        conversationService.addReaction("react-b", conversation.getId(), UUID.fromString(sent.getId()), "👍");
+        Message withReaction = conversationService.getMessages("react-a", conversation.getId(), null, 10).getMessages().getFirst();
+        assertThat(withReaction.getReactions()).hasSize(1);
+        assertThat(withReaction.getReactions().getFirst().getEmoji()).isEqualTo("👍");
+        assertThat(withReaction.getReactions().getFirst().getUsernames()).containsExactly("react-b");
+
+        // повтор того же эмодзи — no-op (дубль не появляется)
+        conversationService.addReaction("react-b", conversation.getId(), UUID.fromString(sent.getId()), "👍");
+        assertThat(conversationService.getMessages("react-a", conversation.getId(), null, 10).getMessages().getFirst()
+                .getReactions().getFirst().getUsernames()).containsExactly("react-b");
+
+        // второй участник — та же группа, счёт растёт
+        conversationService.addReaction("react-a", conversation.getId(), UUID.fromString(sent.getId()), "👍");
+        conversationService.addReaction("react-a", conversation.getId(), UUID.fromString(sent.getId()), "❤️");
+        Message aggregated = conversationService.getMessages("react-b", conversation.getId(), null, 10).getMessages().getFirst();
+        assertThat(aggregated.getReactions()).hasSize(2);
+        assertThat(aggregated.getReactions().stream().filter(r -> r.getEmoji().equals("👍")).findFirst().orElseThrow()
+                .getUsernames()).containsExactly("react-b", "react-a");
+
+        // снятие убирает только свой логин из группы; пустая группа исчезает
+        conversationService.removeReaction("react-b", conversation.getId(), UUID.fromString(sent.getId()), "👍");
+        Message afterRemove = conversationService.getMessages("react-a", conversation.getId(), null, 10).getMessages().getFirst();
+        assertThat(afterRemove.getReactions().stream().filter(r -> r.getEmoji().equals("👍")).findFirst().orElseThrow()
+                .getUsernames()).containsExactly("react-a");
+        conversationService.removeReaction("react-a", conversation.getId(), UUID.fromString(sent.getId()), "👍");
+        conversationService.removeReaction("react-a", conversation.getId(), UUID.fromString(sent.getId()), "❤️");
+        assertThat(conversationService.getMessages("react-a", conversation.getId(), null, 10).getMessages().getFirst()
+                .getReactions()).isEmpty();
+
+        // снятие отсутствующей реакции — no-op, без исключений
+        conversationService.removeReaction("react-b", conversation.getId(), UUID.fromString(sent.getId()), "👍");
+    }
+
+    @Test
+    void reactionsRequireMembershipAndExistingMessage() {
+        Conversation conversation = conversationService.create("rea2-a", "rea2-b");
+        Message sent = conversationService.sendMessage("rea2-a", conversation.getId(), "hi", false, null);
+
+        assertThatThrownBy(() -> conversationService.addReaction(
+                "outsider", conversation.getId(), UUID.fromString(sent.getId()), "👍"))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> conversationService.removeReaction(
+                "outsider", conversation.getId(), UUID.fromString(sent.getId()), "👍"))
+                .isInstanceOf(AccessDeniedException.class);
+        UUID ghostMessage = UUID.randomUUID();
+        assertThatThrownBy(() -> conversationService.addReaction(
+                "rea2-a", conversation.getId(), ghostMessage, "👍"))
+                .isInstanceOf(MessageNotFoundException.class);
+        // id существует, но в другом диалоге — для участника того диалога это 404
+        Conversation other = conversationService.create("rea2-a", "rea2-c");
+        assertThatThrownBy(() -> conversationService.addReaction(
+                "rea2-a", other.getId(), UUID.fromString(sent.getId()), "👍"))
+                .isInstanceOf(MessageNotFoundException.class);
+    }
+
+    @Test
+    void replyAnchorIsStoredAndValidated() {
+        Conversation conversation = conversationService.create("reply-a", "reply-b");
+        Message original = conversationService.sendMessage("reply-a", conversation.getId(), "original", false, null);
+
+        // ответ сохраняет якорь; без него — null
+        Message answered = conversationService.sendMessage("reply-b", conversation.getId(), "answer", false,
+                UUID.fromString(original.getId()));
+        Message plain = conversationService.sendMessage("reply-b", conversation.getId(), "plain", false, null);
+        assertThat(answered.getReplyToId()).isEqualTo(original.getId());
+        assertThat(plain.getReplyToId()).isNull();
+
+        MessagesPage page = conversationService.getMessages("reply-a", conversation.getId(), null, 10);
+        assertThat(page.getMessages().stream().filter(m -> m.getContent().equals("answer")).findFirst().orElseThrow()
+                .getReplyToId()).isEqualTo(original.getId());
+
+        // якорь из чужого диалога — 404
+        Conversation other = conversationService.create("reply-a", "reply-c");
+        assertThatThrownBy(() -> conversationService.sendMessage("reply-c", other.getId(), "wrong", false,
+                UUID.fromString(original.getId())))
+                .isInstanceOf(MessageNotFoundException.class);
+        // несуществующий якорь — тоже 404
+        assertThatThrownBy(() -> conversationService.sendMessage("reply-a", conversation.getId(), "wrong", false,
+                        UUID.randomUUID()))
+                .isInstanceOf(MessageNotFoundException.class);
+    }
+
+    @Test
+    void editReplacesContentAndFlagsEdited() {
+        Conversation conversation = conversationService.create("edit-a", "edit-b");
+        Message sent = conversationService.sendMessage("edit-a", conversation.getId(), "hello", false, null);
+        UUID messageId = UUID.fromString(sent.getId());
+
+        // автор правит — тело заменено, флаг edited поднят, флаг encrypted сохранён
+        Message edited = conversationService.editMessage("edit-a", conversation.getId(), messageId, "edited text", false);
+        assertThat(edited.getContent()).isEqualTo("edited text");
+        assertThat(edited.getEdited()).isTrue();
+        assertThat(edited.getDeleted()).isFalse();
+
+        // свежая запись видна и получателю
+        Message seenByPeer = conversationService.getMessages("edit-b", conversation.getId(), null, 10).getMessages().getFirst();
+        assertThat(seenByPeer.getContent()).isEqualTo("edited text");
+        assertThat(seenByPeer.getEdited()).isTrue();
+
+        // чужое править нельзя — 403
+        assertThatThrownBy(() -> conversationService.editMessage(
+                "edit-b", conversation.getId(), messageId, "hijack", false))
+                .isInstanceOf(AccessDeniedException.class);
+        // несуществующее — 404
+        assertThatThrownBy(() -> conversationService.editMessage(
+                "edit-a", conversation.getId(), UUID.randomUUID(), "ghost", false))
+                .isInstanceOf(MessageNotFoundException.class);
+    }
+
+    @Test
+    void deleteWipesContentAndRejectsReactions() {
+        Conversation conversation = conversationService.create("del-a", "del-b");
+        Message sent = conversationService.sendMessage("del-a", conversation.getId(), "to delete", false, null);
+        UUID messageId = UUID.fromString(sent.getId());
+        conversationService.addReaction("del-b", conversation.getId(), messageId, "👍");
+
+        // чужое удалить нельзя — 403
+        assertThatThrownBy(() -> conversationService.deleteMessage("del-b", conversation.getId(), messageId))
+                .isInstanceOf(AccessDeniedException.class);
+
+        // автор удаляет — тело стёрто, флаг deleted, реакции больше не агрегируются
+        conversationService.deleteMessage("del-a", conversation.getId(), messageId);
+        Message tombstone = conversationService.getMessages("del-b", conversation.getId(), null, 10).getMessages().getFirst();
+        assertThat(tombstone.getDeleted()).isTrue();
+        assertThat(tombstone.getContent()).isEmpty();
+        assertThat(tombstone.getReactions()).isEmpty();
+
+        // реакция на удалённое — 404; повторное удаление — no-op
+        assertThatThrownBy(() -> conversationService.addReaction("del-b", conversation.getId(), messageId, "👍"))
+                .isInstanceOf(MessageNotFoundException.class);
+        conversationService.deleteMessage("del-a", conversation.getId(), messageId);
+
+        // удалённое править нельзя — 400
+        assertThatThrownBy(() -> conversationService.editMessage("del-a", conversation.getId(), messageId, "revive", false))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void editAndDeleteRejectSystemMessages() {
+        Conversation group = conversationService.createGroup("sys-a", List.of("sys-b", "sys-c"), "sys-group");
+        // создание группы пишет системное сообщение от создателя
+        Message system = conversationService.getMessages("sys-a", group.getId(), null, 10).getMessages().stream()
+                .filter(Message::getSystem)
+                .findFirst()
+                .orElseThrow();
+        UUID messageId = UUID.fromString(system.getId());
+
+        assertThatThrownBy(() -> conversationService.editMessage("sys-a", group.getId(), messageId, "hijack", false))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> conversationService.deleteMessage("sys-a", group.getId(), messageId))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void historyIsNewestFirstWithCursor() {
         Conversation conversation = conversationService.create("hist-a", "hist-b");
         for (int i = 1; i <= 5; i++) {
-            conversationService.sendMessage("hist-a", conversation.getId(), "m" + i, false);
+            conversationService.sendMessage("hist-a", conversation.getId(), "m" + i, false, null);
         }
 
         MessagesPage firstPage = conversationService.getMessages("hist-b", conversation.getId(), null, 3);
@@ -138,7 +298,7 @@ class ConversationServiceTests extends PostgresIT {
     void conversationsAreSortedByLastActivity() {
         Conversation quiet = conversationService.create("sort-a", "sort-b");
         conversationService.create("sort-a", "sort-c");
-        conversationService.sendMessage("sort-a", quiet.getId(), "wake up", false);
+        conversationService.sendMessage("sort-a", quiet.getId(), "wake up", false, null);
 
         List<Conversation> conversations = conversationService.findAll("sort-a");
         assertThat(conversations).hasSize(2);
@@ -180,8 +340,8 @@ class ConversationServiceTests extends PostgresIT {
         Conversation group = conversationService.createGroup(
                 "grp-msg-a", List.of("grp-msg-b", "grp-msg-c"), "Chatters");
 
-        conversationService.sendMessage("grp-msg-a", group.getId(), "hello all", false);
-        conversationService.sendMessage("grp-msg-b", group.getId(), "hi", false);
+        conversationService.sendMessage("grp-msg-a", group.getId(), "hello all", false, null);
+        conversationService.sendMessage("grp-msg-b", group.getId(), "hi", false, null);
 
         // unread включает сервисное сообщение о создании группы (автор — creator)
         assertThat(onlyConversation(conversationService.findAll("grp-msg-c")).getUnreadCount()).isEqualTo(3);
@@ -348,7 +508,7 @@ class ConversationServiceTests extends PostgresIT {
     void membersExposeJoinedAtAsHistoryBoundary() {
         Conversation group = conversationService.createGroup(
                 "jr-creator", List.of("jr-m1", "jr-m2"), "Граница");
-        conversationService.sendMessage("jr-creator", group.getId(), "до вступления", false);
+        conversationService.sendMessage("jr-creator", group.getId(), "до вступления", false, null);
         conversationService.addMember("jr-m1", group.getId(), "jr-m3");
 
         List<ConversationMember> members = conversationService.getMembers("jr-m3", group.getId());
@@ -366,7 +526,7 @@ class ConversationServiceTests extends PostgresIT {
 
         assertThatThrownBy(() -> conversationService.getMessages("ghost-user", ghost, null, 10))
                 .isInstanceOf(AccessDeniedException.class);
-        assertThatThrownBy(() -> conversationService.sendMessage("ghost-user", ghost, "hi", false))
+        assertThatThrownBy(() -> conversationService.sendMessage("ghost-user", ghost, "hi", false, null))
                 .isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(() -> conversationService.markRead("ghost-user", ghost))
                 .isInstanceOf(AccessDeniedException.class);

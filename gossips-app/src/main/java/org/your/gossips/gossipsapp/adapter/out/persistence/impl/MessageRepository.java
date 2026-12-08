@@ -13,10 +13,12 @@ import org.your.gossips.gossipsapp.adapter.out.page.MessagePage;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.your.gossips.gossipsapp.jooq.tables.records.MessagesRecord;
 
+import static org.your.gossips.gossipsapp.jooq.tables.MessageReactions.MESSAGE_REACTIONS;
 import static org.your.gossips.gossipsapp.jooq.tables.Messages.MESSAGES;
 
 @Repository
@@ -36,6 +38,9 @@ public class MessageRepository implements MessagePersistence {
             record.get(MESSAGES.CONVERSATION_ID),
             record.get(MESSAGES.READ_AT),
             record.get(MESSAGES.DELIVERED_AT),
+            record.get(MESSAGES.REPLY_TO_ID),
+            record.get(MESSAGES.EDITED_AT),
+            record.get(MESSAGES.DELETED_AT),
             record.get(MESSAGES.ENCRYPTED),
             record.get(MESSAGES.SYSTEM));
 
@@ -95,5 +100,47 @@ public class MessageRepository implements MessagePersistence {
                 .and(MESSAGES.USERNAME.ne(recipientUsername))
                 .and(MESSAGES.DELIVERED_AT.isNull())
                 .execute();
+    }
+
+    @Override
+    public boolean existsByIdAndConversationId(UUID messageId, UUID conversationId) {
+        return dsl.fetchExists(dsl.selectFrom(MESSAGES)
+                .where(MESSAGES.ID.eq(messageId))
+                .and(MESSAGES.CONVERSATION_ID.eq(conversationId)));
+    }
+
+    @Override
+    public Optional<StoredMessage> findByIdAndConversationId(UUID messageId, UUID conversationId) {
+        return dsl.selectFrom(MESSAGES)
+                .where(MESSAGES.ID.eq(messageId))
+                .and(MESSAGES.CONVERSATION_ID.eq(conversationId))
+                .fetchOptional(ROW_MAPPER);
+    }
+
+    @Override
+    public boolean markEdited(UUID messageId, String content, boolean encrypted) {
+        int updated = dsl.update(MESSAGES)
+                .set(MESSAGES.CONTENT, content)
+                .set(MESSAGES.ENCRYPTED, encrypted)
+                .set(MESSAGES.EDITED_AT, OffsetDateTime.now())
+                .where(MESSAGES.ID.eq(messageId))
+                .and(MESSAGES.DELETED_AT.isNull())
+                .execute();
+        return updated == 1;
+    }
+
+    @Override
+    public boolean softDelete(UUID messageId) {
+        int updated = dsl.update(MESSAGES)
+                .set(MESSAGES.DELETED_AT, OffsetDateTime.now())
+                .set(MESSAGES.CONTENT, "")
+                .where(MESSAGES.ID.eq(messageId))
+                .and(MESSAGES.DELETED_AT.isNull())
+                .execute();
+        if (updated == 1) {
+            // реакции на надгробие не нужны — стираем вместе с телом
+            dsl.deleteFrom(MESSAGE_REACTIONS).where(MESSAGE_REACTIONS.MESSAGE_ID.eq(messageId)).execute();
+        }
+        return updated == 1;
     }
 }

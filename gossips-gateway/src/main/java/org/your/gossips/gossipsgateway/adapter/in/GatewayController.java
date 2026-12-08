@@ -173,6 +173,31 @@ public class GatewayController implements GatewayAuthApi {
     }
 
     @Override
+    public ResponseEntity<Void> gatewayAddReaction(UUID conversationId, UUID id, String emoji, String authorization) {
+        conversationService.addReaction(accessService.requireUsername(authorization), conversationId, id, emoji);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> gatewayRemoveReaction(UUID conversationId, UUID id, String emoji, String authorization) {
+        conversationService.removeReaction(accessService.requireUsername(authorization), conversationId, id, emoji);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Message> gatewayEditMessage(UUID conversationId, UUID id, MessageRequest messageRequest,
+                                                      String authorization) {
+        return ResponseEntity.ok(conversationService.editMessage(
+                accessService.requireUsername(authorization), conversationId, id, messageRequest));
+    }
+
+    @Override
+    public ResponseEntity<Void> gatewayDeleteMessage(UUID conversationId, UUID id, String authorization) {
+        conversationService.deleteMessage(accessService.requireUsername(authorization), conversationId, id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
     public ResponseEntity<Void> gatewaySignalTyping(UUID conversationId, String authorization) {
         conversationService.signalTyping(accessService.requireUsername(authorization), conversationId);
         return ResponseEntity.noContent().build();

@@ -225,6 +225,39 @@ public class AppServiceClient {
                 .toBodilessEntity());
     }
 
+    public void addReaction(String username, UUID conversationId, UUID messageId, String emoji) {
+        execute(() -> appRestClient.put()
+                .uri(ApiPaths.Conversations.REACTION, conversationId, messageId, emoji)
+                .header(ApiHeaders.X_USERNAME, username)
+                .retrieve()
+                .toBodilessEntity());
+    }
+
+    public void removeReaction(String username, UUID conversationId, UUID messageId, String emoji) {
+        execute(() -> appRestClient.delete()
+                .uri(ApiPaths.Conversations.REACTION, conversationId, messageId, emoji)
+                .header(ApiHeaders.X_USERNAME, username)
+                .retrieve()
+                .toBodilessEntity());
+    }
+
+    public Message editMessage(String username, UUID conversationId, UUID messageId, MessageRequest request) {
+        return execute(() -> appRestClient.patch()
+                .uri(ApiPaths.Conversations.MESSAGE, conversationId, messageId)
+                .header(ApiHeaders.X_USERNAME, username)
+                .body(request)
+                .retrieve()
+                .body(Message.class));
+    }
+
+    public void deleteMessage(String username, UUID conversationId, UUID messageId) {
+        execute(() -> appRestClient.delete()
+                .uri(ApiPaths.Conversations.MESSAGE, conversationId, messageId)
+                .header(ApiHeaders.X_USERNAME, username)
+                .retrieve()
+                .toBodilessEntity());
+    }
+
     public void addConversationMember(String username, UUID conversationId, String targetUsername) {
         execute(() -> appRestClient.post()
                 .uri(ApiPaths.Conversations.MEMBER, conversationId, targetUsername)

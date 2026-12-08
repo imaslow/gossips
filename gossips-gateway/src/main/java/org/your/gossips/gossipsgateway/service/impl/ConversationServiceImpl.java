@@ -81,6 +81,26 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     @Override
+    public void addReaction(String username, UUID conversationId, UUID messageId, String emoji) {
+        appClient.addReaction(username, conversationId, messageId, emoji);
+    }
+
+    @Override
+    public void removeReaction(String username, UUID conversationId, UUID messageId, String emoji) {
+        appClient.removeReaction(username, conversationId, messageId, emoji);
+    }
+
+    @Override
+    public Message editMessage(String username, UUID conversationId, UUID messageId, MessageRequest request) {
+        return appClient.editMessage(username, conversationId, messageId, request);
+    }
+
+    @Override
+    public void deleteMessage(String username, UUID conversationId, UUID messageId) {
+        appClient.deleteMessage(username, conversationId, messageId);
+    }
+
+    @Override
     public void signalTyping(String username, UUID conversationId) {
         appClient.signalTyping(username, conversationId);
     }

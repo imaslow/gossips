@@ -30,6 +30,8 @@ public final class ApiPaths {
         public static final String MEMBER_ROLE = MEMBER + "/role";
         public static final String READ = BASE + "/{conversationId}/read";
         public static final String DELIVERED = BASE + "/{conversationId}/delivered";
+        public static final String REACTION = MESSAGES + "/{messageId}/reactions/{emoji}";
+        public static final String MESSAGE = MESSAGES + "/{messageId}";
         public static final String TYPING = BASE + "/{conversationId}/typing";
         public static final String ATTACHMENTS = BASE + "/{conversationId}/attachments";
         public static final String ATTACHMENT = ATTACHMENTS + "/{attachmentId}";

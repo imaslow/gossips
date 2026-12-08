@@ -11,6 +11,7 @@ import { Separator } from "@/components/ui/separator";
 import { ensureKeyMaterial } from "@/lib/crypto";
 import { decryptMessage } from "@/lib/e2e";
 import { attachmentSummary, parseAttachmentText } from "@/lib/attachments";
+import { parseReplyText } from "@/lib/reply";
 import { myDeviceId } from "@/lib/device";
 import { api, ApiError } from "@/lib/api";
 import { avatarStyle } from "@/lib/avatar";
@@ -20,7 +21,7 @@ import { connectRealtime } from "@/lib/realtime";
 import type { Contact, Conversation, Message } from "@/lib/types";
 import { useAuth } from "@/hooks/use-auth";
 import ChatView from "@/sections/ChatView";
-import type { DeliveredTick, MembersTick, ReadTick, TypingTick } from "@/sections/ChatView";
+import type { DeliveredTick, DeleteTick, EditTick, MembersTick, ReactionTick, ReadTick, TypingTick } from "@/sections/ChatView";
 import ContactsView from "@/sections/ContactsView";
 import DevicesDialog from "@/sections/DevicesDialog";
 import ProfileDialog from "@/sections/ProfileDialog";
@@ -38,6 +39,7 @@ const ACTIVE_CONVERSATION_KEY = "gossips.activeConversation";
 /**
  * Подпись под диалогом в списке. Шифротекст расшифровывается отдельно
  * (previews) — здесь только выбор готового текста; сообщений нет — пустота.
+ * Тело может быть завёрнуто в конверт ответа (r1) — подпись берём из тела ответа.
  */
 function messagePreview(conversation: Conversation, previews: Record<string, string>): string {
   if (conversation.lastMessage === null) {
@@ -47,8 +49,10 @@ function messagePreview(conversation: Conversation, previews: Record<string, str
     return conversation.lastMessage;
   }
   const plain = previews[conversation.id] ?? "Сообщение";
-  const attachment = parseAttachmentText(plain);
-  return attachment ? attachmentSummary(attachment) : plain;
+  const reply = parseReplyText(plain);
+  const body = reply ? reply.body : plain;
+  const attachment = parseAttachmentText(body);
+  return attachment ? attachmentSummary(attachment) : body;
 }
 
 /**
@@ -79,7 +83,10 @@ function MessengerApp() {
   const [liveTyping, setLiveTyping] = useState<TypingTick | null>(null);
   const [liveRead, setLiveRead] = useState<ReadTick | null>(null);
   const [liveDelivered, setLiveDelivered] = useState<DeliveredTick | null>(null);
+  const [liveReaction, setLiveReaction] = useState<ReactionTick | null>(null);
   const [liveMembers, setLiveMembers] = useState<MembersTick | null>(null);
+  const [liveEdit, setLiveEdit] = useState<EditTick | null>(null);
+  const [liveDelete, setLiveDelete] = useState<DeleteTick | null>(null);
 
   const activeRef = useRef<Conversation | null>(null);
   activeRef.current = active;
@@ -87,7 +94,10 @@ function MessengerApp() {
   const typingSeq = useRef(0);
   const readSeq = useRef(0);
   const deliveredSeq = useRef(0);
+  const reactionSeq = useRef(0);
   const membersSeq = useRef(0);
+  const editSeq = useRef(0);
+  const deleteSeq = useRef(0);
 
   const username = session?.username ?? "";
   const usernameRef = useRef(username);
@@ -178,10 +188,50 @@ function MessengerApp() {
           }
           return;
         }
+        if (event.type === "REACTION_ADDED" || event.type === "REACTION_REMOVED") {
+          if (activeRef.current?.id === event.conversationId) {
+            reactionSeq.current += 1;
+            setLiveReaction({
+              seq: reactionSeq.current,
+              conversationId: event.conversationId,
+              messageId: event.messageId,
+              username: event.username,
+              emoji: event.emoji,
+              added: event.type === "REACTION_ADDED",
+            });
+          }
+          return;
+        }
         if (event.type === "MEMBERS_CHANGED") {
           if (activeRef.current?.id === event.conversationId) {
             membersSeq.current += 1;
             setLiveMembers({ seq: membersSeq.current, conversationId: event.conversationId });
+          }
+          return;
+        }
+        // Правка/удаление приходят и автору (мульти-девайс) — фильтр по стороне
+        // не нужен: применяем идемпотентно по id сообщения.
+        if (event.type === "MESSAGE_EDITED") {
+          if (activeRef.current?.id === event.conversationId) {
+            editSeq.current += 1;
+            setLiveEdit({
+              seq: editSeq.current,
+              conversationId: event.conversationId,
+              messageId: event.messageId,
+              content: event.content,
+              encrypted: event.encrypted,
+            });
+          }
+          return;
+        }
+        if (event.type === "MESSAGE_DELETED") {
+          if (activeRef.current?.id === event.conversationId) {
+            deleteSeq.current += 1;
+            setLiveDelete({
+              seq: deleteSeq.current,
+              conversationId: event.conversationId,
+              messageId: event.messageId,
+            });
           }
           return;
         }
@@ -493,7 +543,10 @@ function MessengerApp() {
           typingTick={liveTyping}
           readTick={liveRead}
           deliveredTick={liveDelivered}
+          reactionTick={liveReaction}
           membersTick={liveMembers}
+          editTick={liveEdit}
+          deleteTick={liveDelete}
           onLeft={refresh}
         />
       ) : (

@@ -83,9 +83,11 @@ public interface ConversationService {
      * Сохраняет сообщение в диалог от указанного автора. Доступ только участникам.
      *
      * @param encrypted {@code true} — content это E2E-ciphertext, сервер его не расшифровывает
+     * @param replyToId якорь ответа — сообщение, на которое отвечают; {@code null} — обычное
      * @throws org.your.gossips.gossipsapp.exception.AccessDeniedException если username не участник диалога
+     * @throws org.your.gossips.gossipsapp.exception.MessageNotFoundException если replyToId не из этого диалога
      */
-    Message sendMessage(String username, UUID conversationId, String content, boolean encrypted);
+    Message sendMessage(String username, UUID conversationId, String content, boolean encrypted, UUID replyToId);
 
     /**
      * Помечает все сообщения собеседника в диалоге прочитанными. Доступ только участникам.
@@ -101,6 +103,47 @@ public interface ConversationService {
      * @throws org.your.gossips.gossipsapp.exception.AccessDeniedException если username не участник диалога
      */
     void markDelivered(String username, UUID conversationId);
+
+    /**
+     * Ставит реакцию участника на сообщение. Повтор того же эмодзи — no-op.
+     * Доступ только участникам; остальные узнают через REACTION_ADDED.
+     *
+     * @throws org.your.gossips.gossipsapp.exception.AccessDeniedException если username не участник диалога
+     * @throws org.your.gossips.gossipsapp.exception.MessageNotFoundException если сообщения нет в диалоге
+     */
+    void addReaction(String username, UUID conversationId, UUID messageId, String emoji);
+
+    /**
+     * Снимает реакцию участника с сообщения. Снятие отсутствующей — no-op.
+     * Остальные узнают через REACTION_REMOVED.
+     *
+     * @throws org.your.gossips.gossipsapp.exception.AccessDeniedException если username не участник диалога
+     * @throws org.your.gossips.gossipsapp.exception.MessageNotFoundException если сообщения нет в диалоге
+     */
+    void removeReaction(String username, UUID conversationId, UUID messageId, String emoji);
+
+    /**
+     * Заменяет тело сообщения на новое. Править может только автор, только своё
+     * не-системное не-удалённое сообщение. Остальные узнают через MESSAGE_EDITED
+     * (с новым телом — клиент перерасшифровывает без перечитывания диалога).
+     *
+     * @return свежая запись сообщения после правки
+     * @throws org.your.gossips.gossipsapp.exception.AccessDeniedException если username не участник диалога или не автор сообщения
+     * @throws org.your.gossips.gossipsapp.exception.MessageNotFoundException если сообщения нет в диалоге
+     * @throws IllegalArgumentException если сообщение системное или удалённое
+     */
+    Message editMessage(String username, UUID conversationId, UUID messageId, String content, boolean encrypted);
+
+    /**
+     * Мягко удаляет сообщение: тело стирается, в истории остаётся надгробие.
+     * Удалять может только автор своего не-системного сообщения. Остальные узнают
+     * через MESSAGE_DELETED. Повторное удаление — no-op.
+     *
+     * @throws org.your.gossips.gossipsapp.exception.AccessDeniedException если username не участник диалога или не автор сообщения
+     * @throws org.your.gossips.gossipsapp.exception.MessageNotFoundException если сообщения нет в диалоге
+     * @throws IllegalArgumentException если сообщение системное
+     */
+    void deleteMessage(String username, UUID conversationId, UUID messageId);
 
     /**
      * Эфемерный сигнал «печатает»: доставляется остальным участникам через realtime, не хранится.

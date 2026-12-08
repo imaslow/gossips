@@ -73,7 +73,7 @@ public class ConversationsController implements ConversationsApi {
     public ResponseEntity<Message> sendConversationMessage(String xUsername, UUID conversationId, MessageRequest messageRequest) {
         return ResponseEntity.ok(conversationService.sendMessage(
                 xUsername, conversationId, messageRequest.getContent(),
-                Boolean.TRUE.equals(messageRequest.getEncrypted())));
+                Boolean.TRUE.equals(messageRequest.getEncrypted()), messageRequest.getReplyToId()));
     }
 
     @Override
@@ -85,6 +85,30 @@ public class ConversationsController implements ConversationsApi {
     @Override
     public ResponseEntity<Void> markConversationDelivered(String xUsername, UUID conversationId) {
         conversationService.markDelivered(xUsername, conversationId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> addReaction(String xUsername, UUID conversationId, UUID id, String emoji) {
+        conversationService.addReaction(xUsername, conversationId, id, emoji);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> removeReaction(String xUsername, UUID conversationId, UUID id, String emoji) {
+        conversationService.removeReaction(xUsername, conversationId, id, emoji);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Message> editMessage(String xUsername, UUID conversationId, UUID id, MessageRequest messageRequest) {
+        return ResponseEntity.ok(conversationService.editMessage(
+                xUsername, conversationId, id, messageRequest.getContent(), messageRequest.getEncrypted()));
+    }
+
+    @Override
+    public ResponseEntity<Void> deleteMessage(String xUsername, UUID conversationId, UUID id) {
+        conversationService.deleteMessage(xUsername, conversationId, id);
         return ResponseEntity.noContent().build();
     }
 

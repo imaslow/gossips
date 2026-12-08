@@ -13,6 +13,10 @@ public final class WsEvents {
         public static final String TYPING = "TYPING";
         public static final String MESSAGES_READ = "MESSAGES_READ";
         public static final String MESSAGES_DELIVERED = "MESSAGES_DELIVERED";
+        public static final String REACTION_ADDED = "REACTION_ADDED";
+        public static final String REACTION_REMOVED = "REACTION_REMOVED";
+        public static final String MESSAGE_EDITED = "MESSAGE_EDITED";
+        public static final String MESSAGE_DELETED = "MESSAGE_DELETED";
         public static final String MEMBERS_CHANGED = "MEMBERS_CHANGED";
 
         /** Запрещающий конструктор — класс-хелдер констант типов. */
@@ -33,6 +37,8 @@ public final class WsEvents {
         public static final String READ = "read";
         public static final String DELIVERED = "delivered";
         public static final String ENCRYPTED = "encrypted";
+        public static final String MESSAGE_ID = "messageId";
+        public static final String EMOJI = "emoji";
 
         /** Запрещающий конструктор — класс-хелдер констант полей. */
         private Fields() {

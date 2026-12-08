@@ -16,7 +16,11 @@
     "test:e2e:attachments": "node e2e/attachments.cjs",
     "test:e2e:tab-leader": "node e2e/tab-leader.cjs",
     "test:e2e:self-heal": "node e2e/self-heal.cjs",
-    "test:e2e:receipts": "node e2e/receipts.cjs"
+    "test:e2e:receipts": "node e2e/receipts.cjs",
+    "test:e2e:reactions": "node e2e/reactions.cjs",
+    "test:e2e:reply-to": "node e2e/reply-to.cjs",
+    "test:e2e:edit-delete": "node e2e/edit-delete.cjs",
+    "test:e2e:forward": "node e2e/forward.cjs"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.0",

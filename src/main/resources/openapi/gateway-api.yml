@@ -565,6 +565,174 @@ paths:
         '503':
           description: App service unavailable
 
+  /api/conversations/{conversationId}/messages/{id}:
+    patch:
+      tags:
+        - GatewayAuth
+      summary: Edit own message
+      description: Replaces the content of the caller's own message (a new E2E body). Only conversation members, own non-system, non-deleted messages. Others are notified via MESSAGE_EDITED.
+      operationId: gatewayEditMessage
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageRequest'
+      responses:
+        '200':
+          description: Message after edit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '401':
+          description: Invalid or missing token
+        '403':
+          description: Not a member or not the author
+        '404':
+          description: No such message in the conversation
+        '503':
+          description: App service unavailable
+    delete:
+      tags:
+        - GatewayAuth
+      summary: Delete own message for everyone
+      description: Wipes the content and marks the message deleted (tombstone). Only conversation members, own non-deleted messages. Others are notified via MESSAGE_DELETED.
+      operationId: gatewayDeleteMessage
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Message deleted
+        '401':
+          description: Invalid or missing token
+        '403':
+          description: Not a member or not the author
+        '404':
+          description: No such message in the conversation
+        '503':
+          description: App service unavailable
+
+  /api/conversations/{conversationId}/messages/{id}/reactions/{emoji}:
+    put:
+      tags:
+        - GatewayAuth
+      summary: Add reaction to message
+      operationId: gatewayAddReaction
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: emoji
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 16
+      responses:
+        '204':
+          description: Reaction added (or already present)
+        '401':
+          description: Invalid or missing token
+        '403':
+          description: Not a conversation member
+        '404':
+          description: No such message in the conversation
+        '503':
+          description: App service unavailable
+    delete:
+      tags:
+        - GatewayAuth
+      summary: Remove own reaction from message
+      operationId: gatewayRemoveReaction
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+        - name: conversationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: emoji
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 16
+      responses:
+        '204':
+          description: Reaction removed (or was absent)
+        '401':
+          description: Invalid or missing token
+        '403':
+          description: Not a conversation member
+        '503':
+          description: App service unavailable
+
   /api/conversations/{conversationId}/typing:
     post:
       tags:

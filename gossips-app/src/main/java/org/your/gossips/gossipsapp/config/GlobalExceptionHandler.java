@@ -13,6 +13,7 @@ import org.your.gossips.common.exception.ErrorResponse;
 import org.your.gossips.gossipsapp.exception.AccessDeniedException;
 import org.your.gossips.gossipsapp.exception.AttachmentNotFoundException;
 import org.your.gossips.gossipsapp.exception.KeyNotFoundException;
+import org.your.gossips.gossipsapp.exception.MessageNotFoundException;
 import org.your.gossips.gossipsapp.exception.LastAdminException;
 
 @RestControllerAdvice
@@ -34,6 +35,13 @@ public class GlobalExceptionHandler {
     /** Вложение не найдено. */
     @ExceptionHandler(AttachmentNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleAttachmentNotFound(AttachmentNotFoundException ex) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(ErrorResponse.of(ErrorCode.NOT_FOUND, ex.getMessage()));
+    }
+
+    /** Сообщение не найдено в диалоге (реакции). */
+    @ExceptionHandler(MessageNotFoundException.class)
+    public ResponseEntity<ErrorResponse> handleMessageNotFound(MessageNotFoundException ex) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(ErrorResponse.of(ErrorCode.NOT_FOUND, ex.getMessage()));
     }

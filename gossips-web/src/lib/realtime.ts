@@ -41,10 +41,44 @@ export interface MessagesDeliveredEvent {
   username: string;
 }
 
+/** На сообщение поставили реакцию (имя — реагировавшего). */
+export interface ReactionAddedEvent {
+  type: "REACTION_ADDED";
+  conversationId: string;
+  messageId: string;
+  username: string;
+  emoji: string;
+}
+
+/** Реакцию сняли (имя — того, кто снял). */
+export interface ReactionRemovedEvent {
+  type: "REACTION_REMOVED";
+  conversationId: string;
+  messageId: string;
+  username: string;
+  emoji: string;
+}
+
 /** Состав или роли группы изменились — клиент перечитывает участников активного чата. */
 export interface MembersChangedEvent {
   type: "MEMBERS_CHANGED";
   conversationId: string;
+}
+
+/** Автор изменил сообщение — новое тело в событии, клиент перерасшифровывает. */
+export interface MessageEditedEvent {
+  type: "MESSAGE_EDITED";
+  conversationId: string;
+  messageId: string;
+  content: string;
+  encrypted: boolean;
+}
+
+/** Автор удалил сообщение — тело заменяется надгробием. */
+export interface MessageDeletedEvent {
+  type: "MESSAGE_DELETED";
+  conversationId: string;
+  messageId: string;
 }
 
 export type RealtimeEvent =
@@ -53,7 +87,11 @@ export type RealtimeEvent =
   | TypingEvent
   | MessagesReadEvent
   | MessagesDeliveredEvent
-  | MembersChangedEvent;
+  | ReactionAddedEvent
+  | ReactionRemovedEvent
+  | MembersChangedEvent
+  | MessageEditedEvent
+  | MessageDeletedEvent;
 
 export interface RealtimeCallbacks {
   onEvent: (event: RealtimeEvent) => void;
@@ -114,7 +152,11 @@ export function connectRealtime(callbacks: RealtimeCallbacks): () => void {
           parsed.type === "TYPING" ||
           parsed.type === "MESSAGES_READ" ||
           parsed.type === "MESSAGES_DELIVERED" ||
-          parsed.type === "MEMBERS_CHANGED"
+          parsed.type === "REACTION_ADDED" ||
+          parsed.type === "REACTION_REMOVED" ||
+          parsed.type === "MEMBERS_CHANGED" ||
+          parsed.type === "MESSAGE_EDITED" ||
+          parsed.type === "MESSAGE_DELETED"
         ) {
           callbacks.onEvent(parsed);
         }

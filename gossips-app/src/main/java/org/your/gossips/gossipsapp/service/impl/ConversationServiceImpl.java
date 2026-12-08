@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import org.your.gossips.common.dto.Conversation;
 import org.your.gossips.common.dto.ConversationMember;
 import org.your.gossips.common.dto.Message;
+import org.your.gossips.common.dto.MessageReaction;
 import org.your.gossips.common.dto.MessagesPage;
 import org.your.gossips.gossipsapp.adapter.out.model.ConversationSummary;
 import org.your.gossips.gossipsapp.adapter.out.model.StoredConversation;
@@ -13,21 +14,28 @@ import org.your.gossips.gossipsapp.adapter.out.model.StoredMessage;
 import org.your.gossips.gossipsapp.adapter.out.model.StoredProfile;
 import org.your.gossips.gossipsapp.adapter.realtime.PushNotifier;
 import org.your.gossips.gossipsapp.adapter.out.page.MessagePage;
+import org.your.gossips.gossipsapp.adapter.out.model.MessageReactionRow;
 import org.your.gossips.gossipsapp.adapter.out.persistence.ConversationPersistence;
 import org.your.gossips.gossipsapp.adapter.out.persistence.MessagePersistence;
+import org.your.gossips.gossipsapp.adapter.out.persistence.MessageReactionPersistence;
 import org.your.gossips.gossipsapp.adapter.out.persistence.ProfilePersistence;
 import org.your.gossips.gossipsapp.config.PaginationProperties;
 import org.your.gossips.gossipsapp.conversation.ConversationAttributes;
 import org.your.gossips.gossipsapp.exception.AccessDeniedException;
 import org.your.gossips.gossipsapp.exception.LastAdminException;
+import org.your.gossips.gossipsapp.exception.MessageNotFoundException;
 import org.your.gossips.gossipsapp.mapper.ConversationMapper;
 import org.your.gossips.gossipsapp.mapper.MessageMapper;
 import org.your.gossips.gossipsapp.service.ConversationService;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static org.your.gossips.gossipsapp.util.PaginationUtils.normalizeLimit;
 
@@ -38,6 +46,7 @@ public class ConversationServiceImpl implements ConversationService {
 
     private final ConversationPersistence conversationPersistence;
     private final MessagePersistence messagePersistence;
+    private final MessageReactionPersistence messageReactionPersistence;
     private final ProfilePersistence profilePersistence;
     private final PushNotifier pushNotifier;
     private final ConversationMapper conversationMapper;
@@ -173,18 +182,24 @@ public class ConversationServiceImpl implements ConversationService {
         log.debug("История {}: limit={}, beforeId={}, получено сообщений={}",
                 conversationId, limit, beforeId, page.messages().size());
         MessagesPage response = new MessagesPage();
-        response.setMessages(page.messages().stream().map(messageMapper::toDto).toList());
+        List<Message> messages = page.messages().stream().map(messageMapper::toDto).toList();
+        attachReactions(messages);
+        response.setMessages(messages);
         response.setNextBeforeId(page.nextBeforeId() != null ? page.nextBeforeId().toString() : null);
         return response;
     }
 
     @Override
-    public Message sendMessage(String username, UUID conversationId, String content, boolean encrypted) {
+    public Message sendMessage(String username, UUID conversationId, String content, boolean encrypted, UUID replyToId) {
         requireMember(conversationId, username);
+        if (replyToId != null) {
+            requireMessageInConversation(replyToId, conversationId);
+        }
         StoredMessage stored = messagePersistence.insert(
-                new StoredMessage(null, username, content, null, conversationId, null, null, encrypted, false));
+                new StoredMessage(null, username, content, null, conversationId, null, null, replyToId, null, null, encrypted, false));
         log.debug("Сообщение в {} от '{}' (encrypted={})", conversationId, username, encrypted);
         Message message = messageMapper.toDto(stored);
+        message.setReactions(Collections.emptyList()); // маппер не знает про реакции — свежая запись их лишена
         // Realtime-доставка всем участникам, ВКЛЮЧАЯ автора: мульти-девайс —
         // другие устройства автора должны получить сообщение живьём.
         // Отправляющее устройство дедуплицирует его по id (локальное эхо уже на экране).
@@ -219,6 +234,69 @@ public class ConversationServiceImpl implements ConversationService {
     }
 
     @Override
+    public void addReaction(String username, UUID conversationId, UUID messageId, String emoji) {
+        requireMember(conversationId, username);
+        requireActiveMessage(messageId, conversationId);
+        if (!messageReactionPersistence.add(messageId, username, emoji)) {
+            return; // такая реакция уже есть — no-op, пуш не нужен
+        }
+        log.debug("Реакция '{}' на {} в {} от '{}'", emoji, messageId, conversationId, username);
+        conversationPersistence.findMemberUsernames(conversationId).stream()
+                .filter(member -> !member.equals(username))
+                .forEach(member -> pushNotifier.pushReactionAdded(member, conversationId, messageId, username, emoji));
+    }
+
+    @Override
+    public void removeReaction(String username, UUID conversationId, UUID messageId, String emoji) {
+        requireMember(conversationId, username);
+        requireActiveMessage(messageId, conversationId);
+        if (!messageReactionPersistence.remove(messageId, username, emoji)) {
+            return; // реакции не было — no-op, пуш не нужен
+        }
+        log.debug("Реакция '{}' с {} в {} снята '{}'", emoji, messageId, conversationId, username);
+        conversationPersistence.findMemberUsernames(conversationId).stream()
+                .filter(member -> !member.equals(username))
+                .forEach(member -> pushNotifier.pushReactionRemoved(member, conversationId, messageId, username, emoji));
+    }
+
+    @Override
+    public Message editMessage(String username, UUID conversationId, UUID messageId, String content, boolean encrypted) {
+        requireMember(conversationId, username);
+        StoredMessage stored = messagePersistence.findByIdAndConversationId(messageId, conversationId)
+                .orElseThrow(() -> new MessageNotFoundException(messageId.toString()));
+        requireAuthorEditable(stored, username);
+        if (stored.deletedAt() != null) {
+            throw new IllegalArgumentException("deleted messages cannot be edited");
+        }
+        messagePersistence.markEdited(messageId, content, encrypted);
+        log.debug("Сообщение {} в {} изменено '{}'", messageId, conversationId, username);
+        Message message = messageMapper.toDto(
+                messagePersistence.findByIdAndConversationId(messageId, conversationId).orElseThrow());
+        attachReactions(message);
+        // Всем участникам, включая автора: мульти-девайс — другие устройства автора
+        // должны получить новое тело живьём (content в пуше — перерасшифровка без рефетча).
+        for (String member : conversationPersistence.findMemberUsernames(conversationId)) {
+            pushNotifier.pushMessageEdited(member, conversationId, messageId, content, encrypted);
+        }
+        return message;
+    }
+
+    @Override
+    public void deleteMessage(String username, UUID conversationId, UUID messageId) {
+        requireMember(conversationId, username);
+        StoredMessage stored = messagePersistence.findByIdAndConversationId(messageId, conversationId)
+                .orElseThrow(() -> new MessageNotFoundException(messageId.toString()));
+        requireAuthorEditable(stored, username);
+        if (!messagePersistence.softDelete(messageId)) {
+            return; // уже удалено — no-op
+        }
+        log.debug("Сообщение {} в {} удалено '{}'", messageId, conversationId, username);
+        for (String member : conversationPersistence.findMemberUsernames(conversationId)) {
+            pushNotifier.pushMessageDeleted(member, conversationId, messageId);
+        }
+    }
+
+    @Override
     public void signalTyping(String username, UUID conversationId) {
         requireMember(conversationId, username);
         // Частое событие: лог на debug, при «потопе» выключить уровень для пакета
@@ -238,7 +316,7 @@ public class ConversationServiceImpl implements ConversationService {
     private void sendSystemMessage(String actor, UUID conversationId, String text) {
         log.debug("Системное сообщение в {} от '{}': {}", conversationId, actor, text);
         StoredMessage stored = messagePersistence.insert(
-                new StoredMessage(null, actor, text, null, conversationId, null, null, false, true));
+                new StoredMessage(null, actor, text, null, conversationId, null, null, null, null, null, false, true));
         Message message = messageMapper.toDto(stored);
         // Всем участникам, включая инициатора: его другие устройства получают
         // событие живьём (отправляющее дедуплицирует по id).
@@ -277,6 +355,60 @@ public class ConversationServiceImpl implements ConversationService {
     private void requireMember(UUID conversationId, String username) {
         if (!conversationPersistence.isMember(conversationId, username)) {
             throw new AccessDeniedException("Not a member of this conversation");
+        }
+    }
+
+    /** Сообщение должно существовать в этом диалоге — иначе 404. */
+    private void requireMessageInConversation(UUID messageId, UUID conversationId) {
+        if (!messagePersistence.existsByIdAndConversationId(messageId, conversationId)) {
+            throw new MessageNotFoundException(messageId.toString());
+        }
+    }
+
+    /** Сообщение существует и не удалено — иначе 404 (реакции на надгробие не ставятся). */
+    private void requireActiveMessage(UUID messageId, UUID conversationId) {
+        StoredMessage stored = messagePersistence.findByIdAndConversationId(messageId, conversationId)
+                .orElseThrow(() -> new MessageNotFoundException(messageId.toString()));
+        if (stored.deletedAt() != null) {
+            throw new MessageNotFoundException(messageId.toString());
+        }
+    }
+
+    /** Править/удалять может только автор своего не-системного сообщения. */
+    private void requireAuthorEditable(StoredMessage stored, String username) {
+        if (stored.system()) {
+            throw new IllegalArgumentException("system messages cannot be changed");
+        }
+        if (!stored.username().equals(username)) {
+            throw new AccessDeniedException("Only the author can change the message");
+        }
+    }
+
+    /** Проставляет агрегированные реакции одному сообщению. */
+    private void attachReactions(Message message) {
+        attachReactions(List.of(message));
+    }
+
+    /**
+     * Проставляет каждому сообщению агрегированные реакции (emoji → логины
+     * реагировавших, в порядке постановки). Без реакций — пустой список.
+     */
+    private void attachReactions(List<Message> messages) {
+        if (messages.isEmpty()) {
+            return;
+        }
+        Map<UUID, List<MessageReactionRow>> byMessage =
+                messageReactionPersistence.findByMessageIds(messages.stream().map(m -> UUID.fromString(m.getId())).toList());
+        for (Message message : messages) {
+            List<MessageReaction> aggregated = byMessage.getOrDefault(UUID.fromString(message.getId()), List.of()).stream()
+                    .collect(Collectors.groupingBy(
+                            MessageReactionRow::emoji,
+                            LinkedHashMap::new,
+                            Collectors.mapping(MessageReactionRow::username, Collectors.toList())))
+                    .entrySet().stream()
+                    .map(e -> new MessageReaction().emoji(e.getKey()).usernames(e.getValue()))
+                    .toList();
+            message.setReactions(aggregated);
         }
     }
 
