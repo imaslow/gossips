@@ -21,6 +21,7 @@ import org.your.gossips.common.dto.ConversationRoleUpdateRequest;
 import org.your.gossips.common.dto.Message;
 import org.your.gossips.common.dto.MessageRequest;
 import org.your.gossips.common.dto.MessagesPage;
+import org.your.gossips.common.dto.PasswordChangeRequest;
 import org.your.gossips.common.dto.Profile;
 import org.your.gossips.common.dto.ProfileUpdateRequest;
 import org.your.gossips.common.dto.DeviceKeyBundle;
@@ -85,6 +86,13 @@ public class GatewayController implements GatewayAuthApi {
     @Override
     public ResponseEntity<Void> gatewayLogout(RefreshTokenRequest refreshTokenRequest) {
         authService.logout(refreshTokenRequest);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> gatewayChangePassword(
+            PasswordChangeRequest passwordChangeRequest, String authorization) {
+        authService.changePassword(accessService.requireUsername(authorization), passwordChangeRequest);
         return ResponseEntity.noContent().build();
     }
 

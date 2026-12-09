@@ -62,6 +62,36 @@ paths:
         '503':
           description: Security service unavailable
 
+  /api/auth/password:
+    post:
+      tags:
+        - GatewayAuth
+      summary: Change password via gateway
+      description: Validates the token, then proxies the password change to security service (all sessions are revoked)
+      operationId: gatewayChangePassword
+      parameters:
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: JWT token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordChangeRequest'
+      responses:
+        '204':
+          description: Password changed, all refresh tokens revoked
+        '400':
+          description: Invalid input or current password does not match
+        '401':
+          description: Invalid or missing token
+        '503':
+          description: Security service unavailable
+
   /api/conversations:
     post:
       tags:
@@ -1411,6 +1441,24 @@ paths:
 
 components:
   schemas:
+    PasswordChangeRequest:
+      type: object
+      required:
+        - currentPassword
+        - newPassword
+      properties:
+        currentPassword:
+          type: string
+          description: Current password (verified before change)
+          example: password123
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 100
+          description: New password
+          example: new-password456
+      description: Password change request
+
     RefreshTokenRequest:
       type: object
       required:

@@ -82,4 +82,61 @@ class GatewayRoutingTests extends GatewayIT {
         verify(0, getRequestedFor(urlPathEqualTo(ApiPaths.Conversations.BASE))
                 .withHeader("Authorization", equalTo("Bearer " + token)));
     }
+
+    @Test
+    void changePasswordForwardsUsernameHeaderToSecurity() throws Exception {
+        stubFor(com.github.tomakehurst.wiremock.client.WireMock
+                .post(urlPathEqualTo(ApiPaths.Auth.PASSWORD))
+                .willReturn(aResponse().withStatus(204)));
+
+        String token = jwtService.generateToken("alice");
+
+        mvc.perform(post(ApiPaths.Auth.PASSWORD)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("""
+                                {"currentPassword":"pass-12345","newPassword":"new-pass-6789"}"""))
+                .andExpect(status().isNoContent());
+
+        verify(postRequestedFor(urlPathEqualTo(ApiPaths.Auth.PASSWORD))
+                .withHeader(ApiHeaders.X_USERNAME, equalTo("alice"))
+                .withRequestBody(equalToJson("""
+                        {"currentPassword":"pass-12345","newPassword":"new-pass-6789"}""")));
+        // identity заголовком, сам JWT в security не уходит
+        verify(0, postRequestedFor(urlPathEqualTo(ApiPaths.Auth.PASSWORD))
+                .withHeader("Authorization", equalTo("Bearer " + token)));
+    }
+
+    @Test
+    void changePasswordRejectsInvalidTokenWithoutDownstreamCall() throws Exception {
+        mvc.perform(post(ApiPaths.Auth.PASSWORD)
+                        .header("Authorization", "Bearer not-a-token")
+                        .contentType("application/json")
+                        .content("""
+                                {"currentPassword":"pass-12345","newPassword":"new-pass-6789"}"""))
+                .andExpect(status().isUnauthorized());
+
+        verify(0, postRequestedFor(urlPathEqualTo(ApiPaths.Auth.PASSWORD)));
+    }
+
+    @Test
+    void changePasswordPropagatesDownstreamBadRequest() throws Exception {
+        stubFor(com.github.tomakehurst.wiremock.client.WireMock
+                .post(urlPathEqualTo(ApiPaths.Auth.PASSWORD))
+                .willReturn(aResponse()
+                        .withStatus(400)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {"code":"INVALID_CREDENTIALS","message":"Current password does not match"}""")));
+
+        String token = jwtService.generateToken("alice");
+
+        mvc.perform(post(ApiPaths.Auth.PASSWORD)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("""
+                                {"currentPassword":"wrong-pass","newPassword":"new-pass-6789"}"""))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+    }
 }

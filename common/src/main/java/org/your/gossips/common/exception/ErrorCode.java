@@ -25,5 +25,7 @@ public enum ErrorCode {
     /** Соседний сервис недоступен (сеть). */
     SERVICE_UNAVAILABLE,
     /** Соседний сервис ответил 5xx. */
-    UPSTREAM_ERROR
+    UPSTREAM_ERROR,
+    /** Лимит запросов исчерпан (rate limiting). */
+    TOO_MANY_REQUESTS
 }

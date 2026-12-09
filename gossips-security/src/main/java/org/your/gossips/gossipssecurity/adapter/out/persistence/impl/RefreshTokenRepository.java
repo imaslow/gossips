@@ -43,4 +43,22 @@ public class RefreshTokenRepository implements RefreshTokenPersistence {
                 .where(REFRESH_TOKENS.ID.eq(id))
                 .execute();
     }
+
+    @Override
+    public void revokeAsRotated(UUID id) {
+        dsl.update(REFRESH_TOKENS)
+                .set(REFRESH_TOKENS.REVOKED_AT, DSL.currentOffsetDateTime())
+                .set(REFRESH_TOKENS.ROTATED, true)
+                .where(REFRESH_TOKENS.ID.eq(id))
+                .execute();
+    }
+
+    @Override
+    public void revokeAllForUser(Long userId) {
+        dsl.update(REFRESH_TOKENS)
+                .set(REFRESH_TOKENS.REVOKED_AT, DSL.currentOffsetDateTime())
+                .where(REFRESH_TOKENS.USER_ID.eq(userId))
+                .and(REFRESH_TOKENS.REVOKED_AT.isNull())
+                .execute();
+    }
 }

@@ -34,4 +34,12 @@ public interface UserPersistence {
      * @return сохранённый пользователь с присвоенным id
      */
     StoredUser insert(StoredUser user);
+
+    /**
+     * Заменяет хеш пароля пользователя.
+     *
+     * @param id идентификатор пользователя
+     * @param passwordHash новый BCrypt-хеш пароля (сырой пароль сюда не передаётся)
+     */
+    void updatePasswordHash(Long id, String passwordHash);
 }

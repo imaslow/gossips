@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.your.gossips.common.exception.ErrorCode;
 import org.your.gossips.common.exception.ErrorMessages;
 import org.your.gossips.common.exception.ErrorResponse;
+import org.your.gossips.gossipssecurity.common.exception.InvalidCurrentPasswordException;
 import org.your.gossips.gossipssecurity.common.exception.InvalidRefreshTokenException;
 import org.your.gossips.gossipssecurity.common.exception.UserAlreadyExistsException;
 
@@ -31,6 +32,12 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleBadCredentials(BadCredentialsException ex) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .body(ErrorResponse.of(ErrorCode.INVALID_CREDENTIALS, "Invalid username or password"));
+    }
+
+    @ExceptionHandler(InvalidCurrentPasswordException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidCurrentPassword(InvalidCurrentPasswordException ex) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ErrorResponse.of(ErrorCode.INVALID_CREDENTIALS, ex.getMessage()));
     }
 
     /** Валидация входных данных по ограничениям спеки (@NotNull, @Size и т.д.). */

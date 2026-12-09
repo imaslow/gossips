@@ -15,6 +15,7 @@ public final class ApiPaths {
         public static final String LOGIN = BASE + "/login";
         public static final String REFRESH = BASE + "/refresh";
         public static final String LOGOUT = BASE + "/logout";
+        public static final String PASSWORD = BASE + "/password";
 
         /** Запрещающий конструктор — класс-хелдер констант путей. */
         private Auth() {

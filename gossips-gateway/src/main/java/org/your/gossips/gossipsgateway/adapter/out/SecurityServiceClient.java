@@ -4,8 +4,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.ResourceAccessException;
+import org.your.gossips.common.ApiHeaders;
 import org.your.gossips.common.ApiPaths;
 import org.your.gossips.common.dto.AuthResponse;
+import org.your.gossips.common.dto.PasswordChangeRequest;
 import org.your.gossips.common.dto.RefreshTokenRequest;
 import org.your.gossips.common.dto.UserCredentials;
 import org.your.gossips.gossipsgateway.common.exception.ServiceUnavailableException;
@@ -46,6 +48,15 @@ public class SecurityServiceClient {
         execute(() -> securityRestClient.post()
                 .uri(ApiPaths.Auth.LOGOUT)
                 .body(refreshTokenRequest)
+                .retrieve()
+                .toBodilessEntity());
+    }
+
+    public void changePassword(String username, PasswordChangeRequest passwordChangeRequest) {
+        execute(() -> securityRestClient.post()
+                .uri(ApiPaths.Auth.PASSWORD)
+                .header(ApiHeaders.X_USERNAME, username)
+                .body(passwordChangeRequest)
                 .retrieve()
                 .toBodilessEntity());
     }

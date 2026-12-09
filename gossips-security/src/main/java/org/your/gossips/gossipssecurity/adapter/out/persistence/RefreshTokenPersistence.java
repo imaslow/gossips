@@ -21,4 +21,17 @@ public interface RefreshTokenPersistence {
      * Отзывает токен (проставляет {@code revoked_at}).
      */
     void revoke(UUID id);
+
+    /**
+     * Отзывает токен как ротированный: {@code revoked_at} + флаг {@code rotated}.
+     * Повторная подача такого токена трактуется как перехват.
+     */
+    void revokeAsRotated(UUID id);
+
+    /**
+     * Отзывает все активные токены пользователя (проставляет {@code revoked_at}).
+     *
+     * @param userId идентификатор пользователя — владельца токенов
+     */
+    void revokeAllForUser(Long userId);
 }

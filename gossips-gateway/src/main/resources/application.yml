@@ -15,6 +15,18 @@ gossips:
   clients:
     security: http://localhost:8081
     app: http://localhost:8082
+  rate-limit:
+    # Антибрутфорс на auth: лимит попыток (не успехов) на клиентский IP,
+    # бакет полностью пополняется каждые refill-seconds.
+    login:
+      capacity: 5
+      refill-seconds: 60
+    password:
+      capacity: 5
+      refill-seconds: 60
+    register:
+      capacity: 10
+      refill-seconds: 60
   security:
     jwt:
       # Тот же секрет, что в security — gateway проверяет подпись локально.

@@ -41,4 +41,12 @@ public class UserRepository implements UserPersistence {
                 .returning()
                 .fetchOneInto(StoredUser.class);
     }
+
+    @Override
+    public void updatePasswordHash(Long id, String passwordHash) {
+        dsl.update(USERS)
+                .set(USERS.PASSWORD_HASH, passwordHash)
+                .where(USERS.ID.eq(id))
+                .execute();
+    }
 }

@@ -14,6 +14,10 @@ import type { Profile } from "@/lib/types";
 
 /** Потолок тела аватара — зеркалит дефолт gossips.avatars.max-bytes в app-сервисе. */
 const MAX_AVATAR_BYTES = 1_048_576;
+/** Минимальная длина пароля — зеркалит minLength в спеке. */
+const MIN_PASSWORD_LENGTH = 8;
+/** Пауза перед принудительным выходом после смены пароля — успеть прочитать сообщение. */
+const PASSWORD_DONE_LOGOUT_DELAY_MS = 2_000;
 
 interface ProfileDialogProps {
   open: boolean;
@@ -28,7 +32,7 @@ interface ProfileDialogProps {
  * файл уходит сразу, без кнопки «Сохранить».
  */
 export default function ProfileDialog({ open, onOpenChange, onSaved }: ProfileDialogProps) {
-  const { session } = useAuth();
+  const { session, logout } = useAuth();
   const username = session?.username ?? "";
   const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
@@ -37,6 +41,12 @@ export default function ProfileDialog({ open, onOpenChange, onSaved }: ProfileDi
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordDone, setPasswordDone] = useState(false);
 
   useEffect(() => {
     if (!open) {
@@ -44,6 +54,11 @@ export default function ProfileDialog({ open, onOpenChange, onSaved }: ProfileDi
     }
     setError(null);
     setAvatarError(null);
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setPasswordError(null);
+    setPasswordDone(false);
     api<Profile>("/api/profiles/me")
       .then((profile) => {
         setDisplayName(profile.displayName);
@@ -135,6 +150,35 @@ export default function ProfileDialog({ open, onOpenChange, onSaved }: ProfileDi
     }
   };
 
+  const changePassword = async () => {
+    if (passwordBusy || passwordDone) {
+      return;
+    }
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      setPasswordError(`Новый пароль — минимум ${MIN_PASSWORD_LENGTH} символов`);
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError("Новый пароль и повтор не совпадают");
+      return;
+    }
+    setPasswordBusy(true);
+    setPasswordError(null);
+    try {
+      await api("/api/auth/password", {
+        method: "POST",
+        body: { currentPassword, newPassword },
+      });
+      setPasswordDone(true);
+      // Сервер отозвал все сессии — выходим, чуть раньше показав сообщение
+      setTimeout(() => void logout(), PASSWORD_DONE_LOGOUT_DELAY_MS);
+    } catch (e) {
+      setPasswordError(e instanceof ApiError ? e.message : "Не удалось сменить пароль");
+    } finally {
+      setPasswordBusy(false);
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -216,6 +260,74 @@ export default function ProfileDialog({ open, onOpenChange, onSaved }: ProfileDi
             </Button>
           </div>
         </form>
+        <div className="mt-4 space-y-3 border-t pt-4">
+          <div>
+            <h3 className="text-sm font-medium">Смена пароля</h3>
+            <p className="text-xs text-muted-foreground">
+              После смены все сессии будут завершены — потребуется повторный вход.
+            </p>
+          </div>
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void changePassword();
+            }}
+          >
+            <div className="space-y-2">
+              <Label htmlFor="password-current">Текущий пароль</Label>
+              <Input
+                id="password-current"
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                autoComplete="current-password"
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="password-new">Новый пароль</Label>
+              <Input
+                id="password-new"
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                minLength={MIN_PASSWORD_LENGTH}
+                maxLength={100}
+                autoComplete="new-password"
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="password-confirm">Повторите новый пароль</Label>
+              <Input
+                id="password-confirm"
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                minLength={MIN_PASSWORD_LENGTH}
+                maxLength={100}
+                autoComplete="new-password"
+                required
+              />
+            </div>
+            {passwordError && (
+              <p role="alert" className="text-sm text-destructive">{passwordError}</p>
+            )}
+            {passwordDone && (
+              <p className="text-sm text-primary">Пароль изменён. Выполняется выход — войдите заново с новым паролем.</p>
+            )}
+            <div className="flex justify-end">
+              <Button
+                type="submit"
+                variant="secondary"
+                disabled={passwordBusy || passwordDone || !currentPassword || !newPassword || !confirmPassword}
+              >
+                {passwordBusy ? "Подождите…" : "Сменить пароль"}
+              </Button>
+            </div>
+          </form>
+        </div>
       </DialogContent>
     </Dialog>
   );

@@ -39,8 +39,15 @@ public class TokenServiceImpl implements TokenService {
 
     @Override
     public AuthResponse rotate(String refreshToken) {
-        StoredRefreshToken stored = requireActive(refreshToken);
-        refreshTokenPersistence.revoke(stored.id());
+        StoredRefreshToken stored = findStored(refreshToken);
+        if (stored.revokedAt() != null) {
+            throw onRevokedReplay(stored);
+        }
+        if (!stored.expiresAt().isAfter(OffsetDateTime.now())) {
+            log.debug("Refresh-токен просрочен: tokenId={}", stored.id());
+            throw new InvalidRefreshTokenException();
+        }
+        refreshTokenPersistence.revokeAsRotated(stored.id());
         StoredUser user = userPersistence.findById(stored.userId())
                 .orElseThrow(InvalidRefreshTokenException::new);
         log.debug("Refresh-токен ротирован: userId={}", user.id());
@@ -54,6 +61,34 @@ public class TokenServiceImpl implements TokenService {
         log.debug("Refresh-токен отозван: tokenId={}", stored.id());
     }
 
+    /**
+     * Повторная подача отозванного токена. Если он был заменён ротацией —
+     * типичный признак перехвата (легитимный клиент уже получил следующий токен
+     * пары, живой копии старого у него быть не должно): отзываем все сессии
+     * пользователя. Отозванный logout'ом или сменой пароля — просто мёртв,
+     * каскада не делаем.
+     */
+    private InvalidRefreshTokenException onRevokedReplay(StoredRefreshToken stored) {
+        if (stored.rotated()) {
+            refreshTokenPersistence.revokeAllForUser(stored.userId());
+            log.warn("Повтор ротированного refresh-токена: userId={} — все сессии отозваны",
+                    stored.userId());
+        } else {
+            log.debug("Повтор отозванного (logout/смена пароля) refresh-токена: userId={}",
+                    stored.userId());
+        }
+        return new InvalidRefreshTokenException();
+    }
+
+    /** Токен по хешу без проверок статуса — решение принимает вызывающий код. */
+    private StoredRefreshToken findStored(String refreshToken) {
+        return refreshTokenPersistence.findByHash(hash(refreshToken))
+                .orElseThrow(() -> {
+                    log.debug("Refresh-токен не найден в хранилище");
+                    return new InvalidRefreshTokenException();
+                });
+    }
+
     /** Пара «свежий refresh в базу (хеш) + подписанный access в ответ». */
     private AuthResponse buildResponse(Long userId, String username, String rawRefreshToken) {
         refreshTokenPersistence.insert(new StoredRefreshToken(
@@ -62,7 +97,8 @@ public class TokenServiceImpl implements TokenService {
                 hash(rawRefreshToken),
                 null,
                 OffsetDateTime.now().plus(jwtProperties.refreshExpiration()),
-                null
+                null,
+                false
         ));
 
         AuthResponse response = new AuthResponse();

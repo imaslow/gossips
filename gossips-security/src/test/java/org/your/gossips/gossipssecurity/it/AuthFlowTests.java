@@ -6,8 +6,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.your.gossips.common.ApiHeaders;
 import org.your.gossips.common.ApiPaths;
 import org.your.gossips.common.dto.AuthResponse;
+import org.your.gossips.common.dto.PasswordChangeRequest;
 import org.your.gossips.common.dto.RefreshTokenRequest;
 import org.your.gossips.common.dto.UserCredentials;
 
@@ -79,9 +81,10 @@ class AuthFlowTests extends PostgresIT {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
 
-        // новый работает
+        // повтор ротированного токена — признак перехвата: каскадно умирает и новая сессия
         postJson(ApiPaths.Auth.REFRESH, new RefreshTokenRequest(rotated.getRefreshToken()))
-                .andExpect(status().isOk());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
     }
 
     @Test
@@ -131,6 +134,105 @@ class AuthFlowTests extends PostgresIT {
         postJson(ApiPaths.Auth.REFRESH, new RefreshTokenRequest("not-a-real-refresh-token"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
+    }
+
+    @Test
+    void changePasswordRevokesAllRefreshTokensAndNewPasswordWorks() throws Exception {
+        AuthResponse first = readBody(register("pw-user", "password-123")
+                .andExpect(status().isOk()), AuthResponse.class);
+        // вторая сессия того же пользователя — тоже должна отозваться
+        AuthResponse second = readBody(postJson(ApiPaths.Auth.LOGIN,
+                new UserCredentials("pw-user", "password-123"))
+                .andExpect(status().isOk()), AuthResponse.class);
+
+        changePassword("pw-user", "password-123", "new-password-456")
+                .andExpect(status().isNoContent());
+
+        // оба refresh-токена отозваны
+        postJson(ApiPaths.Auth.REFRESH, new RefreshTokenRequest(first.getRefreshToken()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
+        postJson(ApiPaths.Auth.REFRESH, new RefreshTokenRequest(second.getRefreshToken()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
+
+        // старый пароль больше не принимается, новый — работает
+        postJson(ApiPaths.Auth.LOGIN, new UserCredentials("pw-user", "password-123"))
+                .andExpect(status().isUnauthorized());
+        postJson(ApiPaths.Auth.LOGIN, new UserCredentials("pw-user", "new-password-456"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void changePasswordRejectsWrongCurrentPassword() throws Exception {
+        register("pw-wrong", "password-123");
+
+        changePassword("pw-wrong", "not-my-password", "new-password-456")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+    }
+
+    @Test
+    void changePasswordRejectsUnknownUser() throws Exception {
+        changePassword("pw-ghost", "password-123", "new-password-456")
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+    }
+
+    @Test
+    void replayOfRotatedRefreshRevokesAllUserSessions() throws Exception {
+        AuthResponse first = readBody(register("reuse-user", "password-123")
+                .andExpect(status().isOk()), AuthResponse.class);
+        // вторая сессия того же пользователя (другой «девайс»)
+        AuthResponse second = readBody(postJson(ApiPaths.Auth.LOGIN,
+                new UserCredentials("reuse-user", "password-123"))
+                .andExpect(status().isOk()), AuthResponse.class);
+
+        // легитимная ротация первой сессии
+        AuthResponse rotated = readBody(postJson(ApiPaths.Auth.REFRESH,
+                new RefreshTokenRequest(first.getRefreshToken()))
+                .andExpect(status().isOk()), AuthResponse.class);
+
+        // атакующий повторяет перехваченный до ротации токен — все сессии гасим
+        postJson(ApiPaths.Auth.REFRESH, new RefreshTokenRequest(first.getRefreshToken()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
+        postJson(ApiPaths.Auth.REFRESH, new RefreshTokenRequest(second.getRefreshToken()))
+                .andExpect(status().isUnauthorized());
+        postJson(ApiPaths.Auth.REFRESH, new RefreshTokenRequest(rotated.getRefreshToken()))
+                .andExpect(status().isUnauthorized());
+
+        // вход по паролю по-прежнему возможен
+        postJson(ApiPaths.Auth.LOGIN, new UserCredentials("reuse-user", "password-123"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void replayAfterLogoutDoesNotCascadeToOtherSessions() throws Exception {
+        AuthResponse first = readBody(register("logout-reuse", "password-123")
+                .andExpect(status().isOk()), AuthResponse.class);
+        AuthResponse second = readBody(postJson(ApiPaths.Auth.LOGIN,
+                new UserCredentials("logout-reuse", "password-123"))
+                .andExpect(status().isOk()), AuthResponse.class);
+
+        postJson(ApiPaths.Auth.LOGOUT, new RefreshTokenRequest(first.getRefreshToken()))
+                .andExpect(status().isNoContent());
+
+        // повтор уже отозванного logout'ом токена — просто мёртв, без каскада
+        postJson(ApiPaths.Auth.REFRESH, new RefreshTokenRequest(first.getRefreshToken()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_REFRESH_TOKEN"));
+
+        // другая сессия жива
+        postJson(ApiPaths.Auth.REFRESH, new RefreshTokenRequest(second.getRefreshToken()))
+                .andExpect(status().isOk());
+    }
+
+    private ResultActions changePassword(String username, String current, String next) throws Exception {
+        return mockMvc.perform(post(ApiPaths.Auth.PASSWORD)
+                .header(ApiHeaders.X_USERNAME, username)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new PasswordChangeRequest(current, next))));
     }
 
     private ResultActions register(String username, String password) throws Exception {

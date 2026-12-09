@@ -3,6 +3,7 @@ package org.your.gossips.gossipsgateway.service.impl;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.your.gossips.common.dto.AuthResponse;
+import org.your.gossips.common.dto.PasswordChangeRequest;
 import org.your.gossips.common.dto.RefreshTokenRequest;
 import org.your.gossips.common.dto.UserCredentials;
 import org.your.gossips.gossipsgateway.adapter.out.SecurityServiceClient;
@@ -32,5 +33,10 @@ public class AuthServiceImpl implements AuthService {
     @Override
     public void logout(RefreshTokenRequest refreshTokenRequest) {
         securityClient.logout(refreshTokenRequest);
+    }
+
+    @Override
+    public void changePassword(String username, PasswordChangeRequest passwordChangeRequest) {
+        securityClient.changePassword(username, passwordChangeRequest);
     }
 }

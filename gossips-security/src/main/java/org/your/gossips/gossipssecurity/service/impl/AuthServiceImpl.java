@@ -6,9 +6,12 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.your.gossips.common.dto.AuthResponse;
+import org.your.gossips.common.dto.PasswordChangeRequest;
 import org.your.gossips.common.dto.UserCredentials;
 import org.your.gossips.gossipssecurity.adapter.out.model.StoredUser;
+import org.your.gossips.gossipssecurity.adapter.out.persistence.RefreshTokenPersistence;
 import org.your.gossips.gossipssecurity.adapter.out.persistence.UserPersistence;
+import org.your.gossips.gossipssecurity.common.exception.InvalidCurrentPasswordException;
 import org.your.gossips.gossipssecurity.common.exception.UserAlreadyExistsException;
 import org.your.gossips.gossipssecurity.service.AuthService;
 import org.your.gossips.gossipssecurity.service.TokenService;
@@ -22,6 +25,7 @@ import org.your.gossips.gossipssecurity.service.TokenService;
 public class AuthServiceImpl implements AuthService {
 
     private final UserPersistence userPersistence;
+    private final RefreshTokenPersistence refreshTokenPersistence;
     private final PasswordEncoder passwordEncoder;
     private final TokenService tokenService;
 
@@ -52,5 +56,21 @@ public class AuthServiceImpl implements AuthService {
         }
         log.debug("Вход выполнен: '{}'", user.username());
         return tokenService.issueTokens(user.id(), user.username());
+    }
+
+    @Override
+    public void changePassword(String username, PasswordChangeRequest request) {
+        StoredUser user = userPersistence.findByUsername(username)
+                .orElseThrow(() -> new BadCredentialsException("User not found"));
+
+        if (!passwordEncoder.matches(request.getCurrentPassword(), user.passwordHash())) {
+            log.debug("Смена пароля отклонена: '{}' — неверный текущий пароль", username);
+            throw new InvalidCurrentPasswordException();
+        }
+
+        userPersistence.updatePasswordHash(user.id(), passwordEncoder.encode(request.getNewPassword()));
+        // Все сессии отзываем: старый refresh больше не работает, клиент войдёт заново
+        refreshTokenPersistence.revokeAllForUser(user.id());
+        log.debug("Пароль изменён: '{}', все refresh-токены отозваны", username);
     }
 }

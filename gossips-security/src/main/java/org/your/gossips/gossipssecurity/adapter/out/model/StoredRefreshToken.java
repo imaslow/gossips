@@ -6,6 +6,10 @@ import java.util.UUID;
 /**
  * Refresh-токен, сохранённый в хранилище.
  * В БД лежит только SHA-256 хеш — сырой токен в объект не попадает.
+ *
+ * @param rotated отозван ли токен ротацией (true) или logout/сменой пароля (false);
+ *                повторная подача ротированного токена — признак перехвата,
+ *                сервис отзывает все сессии пользователя
  */
 public record StoredRefreshToken(
         UUID id,
@@ -13,7 +17,8 @@ public record StoredRefreshToken(
         String tokenHash,
         OffsetDateTime createdAt,
         OffsetDateTime expiresAt,
-        OffsetDateTime revokedAt) {
+        OffsetDateTime revokedAt,
+        boolean rotated) {
 
     /**
      * @return true, если токен не отозван и не просрочен

@@ -87,6 +87,36 @@ paths:
         '401':
           description: Invalid, revoked or expired refresh token
 
+  /api/auth/password:
+    post:
+      tags:
+        - SecurityController
+      summary: Change password
+      description: |
+        Changes the user's password. All refresh tokens of the user are revoked —
+        the client must log in again with the new password.
+      operationId: changePassword
+      parameters:
+        - name: X-Username
+          in: header
+          required: true
+          schema:
+            type: string
+          description: Login of the token owner (set by gateway)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordChangeRequest'
+      responses:
+        '204':
+          description: Password changed, all refresh tokens revoked
+        '400':
+          description: Invalid input or current password does not match
+        '401':
+          description: User not found
+
   /api/auth/logout:
     post:
       tags:
@@ -136,6 +166,24 @@ components:
           description: Password
           example: password123
       description: User credentials for authentication
+
+    PasswordChangeRequest:
+      type: object
+      required:
+        - currentPassword
+        - newPassword
+      properties:
+        currentPassword:
+          type: string
+          description: Current password (verified before change)
+          example: password123
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 100
+          description: New password
+          example: new-password456
+      description: Password change request
 
     AuthResponse:
       type: object

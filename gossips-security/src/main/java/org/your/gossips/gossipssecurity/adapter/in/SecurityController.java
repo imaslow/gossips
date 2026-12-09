@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 import org.your.gossips.common.dto.AuthResponse;
+import org.your.gossips.common.dto.PasswordChangeRequest;
 import org.your.gossips.common.dto.RefreshTokenRequest;
 import org.your.gossips.common.dto.UserCredentials;
 import org.your.gossips.gossipssecurity.api.SecurityControllerApi;
@@ -28,6 +29,12 @@ public class SecurityController implements SecurityControllerApi {
     @Override
     public ResponseEntity<AuthResponse> loginUser(UserCredentials userCredentials) {
         return ResponseEntity.ok(authService.login(userCredentials));
+    }
+
+    @Override
+    public ResponseEntity<Void> changePassword(String xUsername, PasswordChangeRequest passwordChangeRequest) {
+        authService.changePassword(xUsername, passwordChangeRequest);
+        return ResponseEntity.noContent().build();
     }
 
     @Override
